@@ -1,3 +1,4 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import { Type } from "class-transformer";
 import {
   ArrayMaxSize,
@@ -33,11 +34,11 @@ export class CandidateCompositionOutputInputDto {
     format: "uuid",
     isArray: true,
     minItems: 1,
-    maxItems: 1000,
+    maxItems: MAX_WORK_PAGES,
   })
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(1000)
+  @ArrayMaxSize(MAX_WORK_PAGES)
   @ArrayUnique()
   @IsUUID("all", { each: true })
   mediaIds!: string[];

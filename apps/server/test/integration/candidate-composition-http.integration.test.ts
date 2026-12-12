@@ -5,10 +5,11 @@ import test from "node:test";
 import { createApplication } from "../../src/application.js";
 import type { CandidateCompositionResultDto } from "../../src/candidates/composition.dto.js";
 import { parseEnvironment } from "../../src/config/environment.js";
+import type { WorkDetailDto } from "../../src/works/works.dto.js";
 import { hashPassword } from "../../src/users/password.js";
 import { candidateReviewFixture } from "./candidate-review-fixture.js";
 
-test("composition HTTP routes validate DTOs, session/CSRF permissions and private successful receipts", async () => {
+test("composition HTTP routes validate DTOs, session/CSRF permissions and private successful receipts", async (t) => {
   const f = await candidateReviewFixture();
   const environment = parseEnvironment({
     NODE_ENV: "test",
@@ -34,6 +35,9 @@ test("composition HTTP routes validate DTOs, session/CSRF permissions and privat
           passwordHash,
           mustChangePassword: false,
           roles: { create: { role } },
+          ...(role === "translator"
+            ? { languageCapabilities: { create: { language: "ja" } } }
+            : {}),
         },
       });
       userIds.push(user.id);
@@ -199,12 +203,120 @@ test("composition HTTP routes validate DTOs, session/CSRF permissions and privat
       }),
       1,
     );
+
+    await t.test(
+      "a 1,000-page merge can be claimed, released and submitted intact over HTTP",
+      async () => {
+        // Share dummy image bytes. Only the identity, ordering and version of each page matter here.
+        const sources = await Promise.all([
+          f.post({ platform: "manual" }),
+          f.post({ platform: "manual" }),
+        ]);
+        const mediaIds: string[] = [];
+        for (const post of sources) {
+          const first = await f.db.candidateMedia.findFirstOrThrow({
+            where: { candidatePostId: post.id },
+          });
+          const rest = Array.from({ length: 499 }, (_, index) => ({
+            id: randomUUID(),
+            candidatePostId: post.id,
+            fileObjectId: first.fileObjectId,
+            externalMediaId: randomUUID(),
+            orderIndex: index + 1,
+            mediaType: "photo",
+          }));
+          await f.db.candidateMedia.createMany({ data: rest });
+          mediaIds.push(first.id, ...rest.map((item) => item.id));
+        }
+        const merged = await request(
+          "POST",
+          "/candidates/compositions",
+          {
+            idempotencyKey: randomUUID(),
+            mode: "merge",
+            candidates: sources.map(({ id }) => ({ id, expectedRevision: 0 })),
+            works: [{ title: "HTTP long work", mediaIds }],
+          },
+          sourceCookie,
+        );
+        assert.equal(merged.status, 201);
+        const { works } =
+          (await merged.json()) as CandidateCompositionResultDto;
+        const path = `/works/${works[0].workId}`;
+        const detail = await request("GET", path, undefined, readerCookie);
+        assert.equal(detail.status, 200);
+        let work = (await detail.json()) as WorkDetailDto;
+        const mutate = async (action: string, body: object) => {
+          const response = await request(
+            "POST",
+            `${path}/stages/${action}`,
+            body,
+            readerCookie,
+          );
+          assert.equal(response.status, 200, action);
+          work = (await response.json()) as WorkDetailDto;
+        };
+        const mutation = () => ({
+          stage: "translate",
+          expectedRevision: work.revision,
+          idempotencyKey: randomUUID(),
+        });
+        const imageIds = work.images.map((image) => image.id);
+        assert.equal(imageIds.length, 1000);
+        const heads = () =>
+          work.pageAssignments
+            .filter((p) => p.stage === "translate" && p.userId === reader.id)
+            .map(({ workImageId, generation, draftRevision }) => ({
+              imageId: workImageId,
+              generation,
+              draftRevision,
+            }));
+        await mutate("claim", { ...mutation(), imageIds });
+        const release = {
+          ...mutation(),
+          confirmClearDraft: true,
+          impactImageIds: imageIds,
+          impactTranslationHeads: heads(),
+        };
+        assert.ok(Buffer.byteLength(JSON.stringify(release)) > 100 * 1024);
+        await mutate("leave", release);
+        await mutate("claim", { ...mutation(), imageIds });
+        const submit = {
+          ...mutation(),
+          expectedEditorEpoch: work.editorEpoch,
+          pageHeads: heads(),
+        };
+        assert.equal(submit.pageHeads.length, 1000);
+        const partial = await request(
+          "POST",
+          `${path}/stages/submit`,
+          {
+            ...submit,
+            idempotencyKey: randomUUID(),
+            pageHeads: submit.pageHeads.slice(0, 100),
+          },
+          readerCookie,
+        );
+        assert.equal(partial.status, 409);
+        await partial.json();
+        await mutate("submit", submit);
+        assert.equal(work.workflowStatus, "pending_proofread");
+        const revision = work.revision;
+        await mutate("submit", submit);
+        assert.equal(work.revision, revision);
+      },
+    );
   } finally {
     await app.close();
     await f.db.candidateActionLog.deleteMany({
       where: { actorId: f.actor.id },
     });
-    await f.db.workEvent.deleteMany({ where: { actorId: f.actor.id } });
+    const ours = { work: { importedById: f.actor.id } };
+    await f.db.workEvent.deleteMany({ where: ours });
+    await f.db.translationVersion.deleteMany({ where: ours });
+    await f.db.stageContributionSubmission.deleteMany({
+      where: { participant: ours },
+    });
     await f.db.work.deleteMany({ where: { importedById: f.actor.id } });
     await f.db.candidateCompositionReceipt.deleteMany({
       where: { actorId: f.actor.id },
@@ -214,6 +326,9 @@ test("composition HTTP routes validate DTOs, session/CSRF permissions and privat
       where: {
         OR: [{ actorId: { in: userIds } }, { targetId: { in: userIds } }],
       },
+    });
+    await f.db.userLanguageCapability.deleteMany({
+      where: { userId: { in: userIds.slice(1) } },
     });
     await f.db.userRole.deleteMany({
       where: { userId: { in: userIds.slice(1) } },

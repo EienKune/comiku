@@ -1,3 +1,5 @@
+import { restoreRemainingSubmission } from "../works/page-ownership.js";
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -107,8 +109,8 @@ export class TypesetCollaborationService {
       await typesetActorTx(tx, actorId, workId);
       return lockTypesetWorkTx(tx, workId, input);
     });
-    if (!uploads.length || uploads.length > 100)
-      throw new BadRequestException("请选择 1–100 个图片或 ZIP");
+    if (!uploads.length || uploads.length > MAX_WORK_PAGES)
+      throw new BadRequestException(`请选择 1–${MAX_WORK_PAGES} 个图片或 ZIP`);
     const prepared = [];
     let preparedBytes = 0;
     try {
@@ -122,10 +124,10 @@ export class TypesetCollaborationService {
         const group = prepareTypesetBatchFile(upload).images;
         preparedBytes += group.reduce((n, i) => n + i.body.byteLength, 0);
         if (
-          prepared.length + group.length > 100 ||
+          prepared.length + group.length > MAX_WORK_PAGES ||
           preparedBytes > 250 * 1024 * 1024
         )
-          throw new Error("解包后超过 100 张或 250 MiB");
+          throw new Error(`解包后超过 ${MAX_WORK_PAGES} 张或 250 MiB`);
         prepared.push(...group);
       }
     } catch (e) {
@@ -173,7 +175,7 @@ export class TypesetCollaborationService {
               checksum: "0".repeat(64),
               status: "processed",
               orderIndex: 0,
-              images: { create: images },
+              images: { createMany: { data: images } },
             },
           },
           previews: {
@@ -261,12 +263,12 @@ export class TypesetCollaborationService {
       const images = session.files.flatMap((file) => file.images);
       if (
         !images.length ||
-        images.length > 100 ||
+        images.length > MAX_WORK_PAGES ||
         images.reduce((sum, image) => sum + Number(image.fileObject.size), 0) >
           250 * 1024 * 1024
       )
         throw new BadRequestException(
-          "单作品须包含 1–100 张成图且总量不超过 250 MiB",
+          `单作品须包含 1–${MAX_WORK_PAGES} 张成图且总量不超过 250 MiB`,
         );
       for (const image of images) {
         if (
@@ -462,6 +464,8 @@ export class TypesetCollaborationService {
         },
         include: { fileObject: true },
       });
+      const incoming = new Map(stagedImages.map((i) => [i.id, i]));
+      const pagesById = new Map(allPages.map((p) => [p.id, p]));
       if (work.collaborationMode === "single") {
         if (
           work.workflowStatus === "pending_publish" ||
@@ -471,14 +475,14 @@ export class TypesetCollaborationService {
             "完整交付后的单人修订请替换具体当前成图；暂停交付请先取消提交",
           );
         const images = input.mappings.map((m) => {
-          const image = stagedImages.find((i) => i.id === m.imageId);
+          const image = incoming.get(m.imageId);
           if (
             !image ||
             image.fileObject.lifecycleStatus !== "active" ||
             image.fileObject.deletedAt
           )
             throw new ConflictException("预览文件不可用");
-          if (m.workImageId && !allPages.some((p) => p.id === m.workImageId))
+          if (m.workImageId && !pagesById.has(m.workImageId))
             throw new BadRequestException("原稿页不属于本作品");
           return { image, mapping: m };
         });
@@ -505,14 +509,16 @@ export class TypesetCollaborationService {
             reviewedTranslationVersionId: textId,
             textReviewedAt: new Date(),
             images: {
-              create: images.map(({ image, mapping }, orderIndex) => ({
-                fileObjectId: image.fileObjectId,
-                workImageId: mapping.workImageId ?? null,
-                sourceName: image.sourceName,
-                width: image.width,
-                height: image.height,
-                orderIndex,
-              })),
+              createMany: {
+                data: images.map(({ image, mapping }, orderIndex) => ({
+                  fileObjectId: image.fileObjectId,
+                  workImageId: mapping.workImageId ?? null,
+                  sourceName: image.sourceName,
+                  width: image.width,
+                  height: image.height,
+                  orderIndex,
+                })),
+              },
             },
           },
         });
@@ -551,21 +557,33 @@ export class TypesetCollaborationService {
         });
         return { revision: work.revision + 1, versionId: version.id };
       }
+      const assigned = new Map(assignments.map((a) => [a.workImageId, a]));
+      const draftsById = new Map(current.map((d) => [d.id, d]));
+      const draftsByPage = new Map(current.map((d) => [d.workImageId, d]));
+      const covered = new Set([
+        ...draftsByPage.keys(),
+        ...pageMappings.map((m) => m.workImageId),
+      ]);
+      const allCovered = allPages.every((page) => covered.has(page.id));
+      const additions: Prisma.WorkTypesetDraftCreateManyInput[] = [];
+      const replacements: Prisma.Sql[] = [];
+      const replaced = new Set<string>();
+      const touchedAssignments: string[] = [];
       for (const [index, m] of input.mappings.entries()) {
-        const image = stagedImages.find((i) => i.id === m.imageId);
+        const image = incoming.get(m.imageId);
         if (
           !image ||
           image.fileObject.lifecycleStatus !== "active" ||
           image.fileObject.deletedAt
         )
           throw new ConflictException("预览文件不可用");
-        const assignment = assignments.find(
-          (a) => a.workImageId === m.workImageId,
-        );
+        const assignment = m.workImageId
+          ? assigned.get(m.workImageId)
+          : undefined;
         const old = m.draftId
-          ? current.find((d) => d.id === m.draftId)
+          ? draftsById.get(m.draftId)
           : m.workImageId
-            ? current.find((d) => d.workImageId === m.workImageId)
+            ? draftsByPage.get(m.workImageId)
             : undefined;
         if (m.draftId && !old)
           throw new ConflictException("目标成图条目已变化");
@@ -577,7 +595,7 @@ export class TypesetCollaborationService {
           (!m.workImageId || assignment?.participantId !== participant.id)
         )
           throw new ForbiddenException("仅可映射本人当前负责的原稿页");
-        if (m.workImageId && !allPages.some((p) => p.id === m.workImageId))
+        if (m.workImageId && !pagesById.has(m.workImageId))
           throw new BadRequestException("原稿页不属于当前作品");
         if (old && old.workImageId !== (m.workImageId ?? null))
           throw new ConflictException("替换不可改变原稿对应关系");
@@ -585,11 +603,7 @@ export class TypesetCollaborationService {
           m.position !== "page" &&
           work.collaborationMode === "multi" &&
           !old &&
-          allPages.some(
-            (p) =>
-              !current.some((d) => d.workImageId === p.id) &&
-              !pageMappings.some((pm) => pm.workImageId === p.id),
-          )
+          !allCovered
         )
           throw new ConflictException("原稿页全部齐图后才可添加补充图");
         if (
@@ -608,40 +622,66 @@ export class TypesetCollaborationService {
           submittedRevision:
             work.workflowStatus === "pending_publish" ? revision : null,
         };
-        if (old)
-          await tx.workTypesetDraft.update({ where: { id: old.id }, data });
-        else
-          await tx.workTypesetDraft.create({
-            data: {
-              ...data,
-              workId,
-              workImageId: m.workImageId ?? null,
-              participantId: participant.id,
-              assignmentGeneration: assignment?.generation ?? 0,
-              position: m.position,
-              orderIndex:
-                m.position === "page"
-                  ? allPages.find((p) => p.id === m.workImageId)!.orderIndex
-                  : current.length + index,
-            },
+        if (old) {
+          if (replaced.has(old.id))
+            throw new BadRequestException("同一成图条目不能重复替换");
+          replaced.add(old.id);
+          replacements.push(Prisma.sql`(${old.id}::uuid, ${data.fileObjectId}::uuid, ${data.sourceName}::text,
+            ${data.width}::int, ${data.height}::int, ${revision}::int, ${data.submittedRevision}::int)`);
+        } else {
+          additions.push({
+            ...data,
+            workId,
+            workImageId: m.workImageId ?? null,
+            participantId: participant.id,
+            assignmentGeneration: assignment?.generation ?? 0,
+            position: m.position,
+            orderIndex: m.workImageId
+              ? pagesById.get(m.workImageId)!.orderIndex
+              : current.length + index,
           });
-        if (assignment && work.collaborationMode === "multi")
-          await tx.workPageAssignment.update({
-            where: { id: assignment.id },
-            data: {
-              draftRevision: { increment: 1 },
-              ...(work.workflowStatus === "pending_publish"
-                ? {
-                    submittedRevision: assignment.draftRevision + 1,
-                    submittedGeneration: assignment.generation,
-                    submittedAt: new Date(),
-                  }
-                : {}),
-            },
-          });
+        }
+        if (assignment) touchedAssignments.push(assignment.id);
       }
-      if ((await tx.workTypesetDraft.count({ where: { workId } })) > 100)
-        throw new ConflictException("完整成图集合不能超过 100 张");
+      // Validate the whole plan under the work lock before writing any part of a long upload.
+      if (current.length + additions.length > MAX_WORK_PAGES)
+        throw new ConflictException(
+          `完整成图集合不能超过 ${MAX_WORK_PAGES} 张`,
+        );
+      if (additions.length)
+        await tx.workTypesetDraft.createMany({ data: additions });
+      if (replacements.length) {
+        const written = await tx.$executeRaw(Prisma.sql`
+          UPDATE work_typeset_drafts d
+          SET file_object_id=v.file_id,source_name=v.name,width=v.w,height=v.h,
+            revision=v.revision,submitted_revision=v.submitted,updated_at=NOW()
+          FROM (VALUES ${Prisma.join(replacements)}) v(id,file_id,name,w,h,revision,submitted)
+          WHERE d.id=v.id AND d.work_id=${workId}::uuid AND d.participant_id=${participant.id}::uuid AND d.revision=v.revision-1`);
+        if (written !== replacements.length)
+          throw new ConflictException("目标成图条目已变化");
+      }
+      if (touchedAssignments.length) {
+        const resubmit =
+          work.workflowStatus === "pending_publish"
+            ? Prisma.sql`,submitted_revision=draft_revision+1,submitted_generation=generation,submitted_at=NOW()`
+            : Prisma.empty;
+        const written =
+          await tx.$executeRaw(Prisma.sql`UPDATE work_page_assignments
+          SET draft_revision=draft_revision+1 ${resubmit}
+          WHERE work_id=${workId}::uuid AND stage='typeset' AND participant_id=${participant.id}::uuid
+          AND id IN (${Prisma.join(touchedAssignments.map((id) => Prisma.sql`${id}::uuid`))})`);
+        if (written !== touchedAssignments.length)
+          throw new ConflictException("成图分工已变化");
+      }
+      if (
+        work.workflowStatus !== "pending_publish" &&
+        participant.submittedAt
+      ) {
+        await tx.workStageParticipant.update({
+          where: { id: participant.id },
+          data: { submittedAt: null },
+        });
+      }
       const version =
         work.workflowStatus === "pending_publish"
           ? await aggregateTypesetTx(tx, workId, actorId, input.idempotencyKey)
@@ -668,7 +708,9 @@ export class TypesetCollaborationService {
             affectedPageNumbers: [
               ...new Set(
                 input.mappings.flatMap((m) => {
-                  const page = allPages.find((p) => p.id === m.workImageId);
+                  const page = m.workImageId
+                    ? pagesById.get(m.workImageId)
+                    : undefined;
                   return page ? [page.orderIndex + 1] : [];
                 }),
               ),
@@ -754,6 +796,11 @@ export class TypesetCollaborationService {
       )
         throw new ConflictException("请先取消本人提交");
       await tx.workTypesetDraft.delete({ where: { id: draft.id } });
+      if (
+        work.collaborationMode === "multi" &&
+        work.workflowStatus !== "pending_publish"
+      )
+        await restoreRemainingSubmission(tx, workId, participant.id, "typeset");
       const version = await aggregateTypesetTx(
         tx,
         workId,

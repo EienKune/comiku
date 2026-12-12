@@ -375,6 +375,15 @@ test("personal discovery filters before pagination, preserves stage history and 
                 item.personalTasks?.every(({ readyToStart }) => !readyToStart),
               ),
           );
+          for (const view of [WorkView.todo, WorkView.recommended] as const) {
+            const full = await service.list(
+              user.id,
+              Object.assign(new WorkQueryDto(), { view, limit: 8 }),
+            );
+            const compact = await service.overview(user.id, { view });
+            assert.deepEqual(compact, { items: full.items, total: full.total });
+            assert.ok(compact.items.length <= 8);
+          }
           const recommendationIds = [];
           let cursor: string | undefined;
           do {

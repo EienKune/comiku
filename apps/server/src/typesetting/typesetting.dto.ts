@@ -1,3 +1,4 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import { Transform, Type } from "class-transformer";
 import {
   ArrayMaxSize,
@@ -87,7 +88,7 @@ export class CreateTypesetVersionDto {
   })
   @IsOptional()
   @IsString()
-  @MaxLength(5000)
+  @MaxLength(50 * MAX_WORK_PAGES)
   sourceImageIds?: string;
 }
 
@@ -95,20 +96,20 @@ export class AdoptTypesetVersionDto extends OmitType(CreateTypesetVersionDto, [
   "sourceImageIds",
 ] as const) {
   @ApiProperty({ type: String, format: "uuid" }) @IsUUID() sessionId!: string;
-  @ApiProperty({ type: [String], minItems: 1, maxItems: 100 })
+  @ApiProperty({ type: [String], minItems: 1, maxItems: MAX_WORK_PAGES })
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(MAX_WORK_PAGES)
   @ArrayUnique()
   @IsUUID("all", { each: true })
   imageIds!: string[];
   @ApiProperty({
     type: "array",
     items: { type: "string", format: "uuid", nullable: true },
-    maxItems: 100,
+    maxItems: MAX_WORK_PAGES,
   })
   @IsArray()
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(MAX_WORK_PAGES)
   sourceImageIds!: (string | null)[];
 }
 

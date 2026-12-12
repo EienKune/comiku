@@ -104,14 +104,16 @@ export async function aggregateTypesetTx(
     d.submittedRevision === d.revision &&
     d.fileObject.lifecycleStatus === "active" &&
     !d.fileObject.deletedAt;
+  const byPage = new Map(drafts.map((d) => [d.workImageId, d]));
+  const assignmentByPage = new Map(assignments.map((a) => [a.workImageId, a]));
   const complete =
     drafts.length > 0 &&
     drafts.every(valid) &&
     (work.collaborationMode === "single" ||
       (pages.length > 0 &&
         pages.every((page) => {
-          const a = assignments.find((a) => a.workImageId === page.id);
-          const d = drafts.find((d) => d.workImageId === page.id);
+          const a = assignmentByPage.get(page.id);
+          const d = byPage.get(page.id);
           return (
             a?.participantId &&
             d &&
@@ -128,7 +130,7 @@ export async function aggregateTypesetTx(
       ? drafts
       : [
           ...drafts.filter((d) => d.position === "start"),
-          ...pages.flatMap((p) => drafts.filter((d) => d.workImageId === p.id)),
+          ...pages.map((p) => byPage.get(p.id)!),
           ...drafts.filter((d) => d.position === "end"),
         ];
   const latest = await tx.typesetImageVersion.aggregate({
@@ -145,16 +147,18 @@ export async function aggregateTypesetTx(
       reviewedTranslationVersionId: work.requiredHandoffVersionId,
       textReviewedAt: new Date(),
       images: {
-        create: ordered.map((d, orderIndex) => ({
-          workImageId: d.workImageId,
-          supplementId: d.workImageId ? null : d.id,
-          supplementPosition: d.workImageId ? null : d.position,
-          fileObjectId: d.fileObjectId,
-          sourceName: d.sourceName,
-          width: d.width!,
-          height: d.height!,
-          orderIndex,
-        })),
+        createMany: {
+          data: ordered.map((d, orderIndex) => ({
+            workImageId: d.workImageId,
+            supplementId: d.workImageId ? null : d.id,
+            supplementPosition: d.workImageId ? null : d.position,
+            fileObjectId: d.fileObjectId,
+            sourceName: d.sourceName,
+            width: d.width!,
+            height: d.height!,
+            orderIndex,
+          })),
+        },
       },
     },
   });
@@ -191,17 +195,15 @@ export async function submitTypesetPagesTx(
     where: { workId, participantId: participant.id },
     include: { fileObject: true },
   });
+  const generations = new Map(
+    drafts.map((d) => [d.workImageId, d.assignmentGeneration]),
+  );
   if (
     !drafts.length ||
     (work.collaborationMode === "multi" &&
       (!assignments.length ||
         assignments.some(
-          (a) =>
-            !drafts.some(
-              (d) =>
-                d.workImageId === a.workImageId &&
-                d.assignmentGeneration === a.generation,
-            ),
+          (a) => generations.get(a.workImageId) !== a.generation,
         )))
   )
     throw new ConflictException("本人负责页尚有缺图，请先保存全部成图");
@@ -217,15 +219,17 @@ export async function submitTypesetPagesTx(
     throw new ConflictException("稿件文件不可用");
   const changed = drafts.filter((d) => d.submittedRevision !== d.revision);
   if (!changed.length) return;
+  const changedPages = new Set(changed.map((draft) => draft.workImageId));
+  const submittedAt = new Date();
   await tx.$executeRaw(
     Prisma.sql`UPDATE work_typeset_drafts SET submitted_revision=revision,updated_at=NOW() WHERE work_id=${workId}::uuid AND participant_id=${participant.id}::uuid`,
   );
   await tx.$executeRaw(
-    Prisma.sql`UPDATE work_page_assignments SET submitted_revision=draft_revision,submitted_generation=generation,submitted_at=NOW() WHERE work_id=${workId}::uuid AND stage='typeset' AND participant_id=${participant.id}::uuid`,
+    Prisma.sql`UPDATE work_page_assignments SET submitted_revision=draft_revision,submitted_generation=generation,submitted_at=${submittedAt} WHERE work_id=${workId}::uuid AND stage='typeset' AND participant_id=${participant.id}::uuid`,
   );
   await tx.workStageParticipant.update({
     where: { id: participant.id },
-    data: { submittedAt: new Date() },
+    data: { submittedAt },
   });
   await tx.stageContributionSubmission.create({
     data: {
@@ -233,12 +237,14 @@ export async function submitTypesetPagesTx(
       createdById: actorId,
       idempotencyKey: input.idempotencyKey,
       pages: {
-        create: assignments
-          .filter((a) => changed.some((d) => d.workImageId === a.workImageId))
-          .map((a) => ({
-            workImageId: a.workImageId,
-            imageRevision: a.draftRevision,
-          })),
+        createMany: {
+          data: assignments
+            .filter((a) => changedPages.has(a.workImageId))
+            .map((a) => ({
+              workImageId: a.workImageId,
+              imageRevision: a.draftRevision,
+            })),
+        },
       },
     },
   });

@@ -1,14 +1,14 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import {
   inspectImage,
   MANUAL_UPLOAD_MAX_EXPANDED_BYTES,
   MANUAL_UPLOAD_MAX_FILE_BYTES,
-  MANUAL_UPLOAD_MAX_IMAGES_PER_GROUP,
   orderManualImages,
   type ManualUploadFile,
   type PreparedManualImage,
 } from "../candidates/manual-candidate-upload.js";
 
-export const TYPESET_IMAGE_MAX_FILES = MANUAL_UPLOAD_MAX_IMAGES_PER_GROUP;
+export const TYPESET_IMAGE_MAX_FILES = MAX_WORK_PAGES;
 export const TYPESET_IMAGE_MAX_FILE_BYTES = MANUAL_UPLOAD_MAX_FILE_BYTES;
 export const TYPESET_IMAGE_MAX_TOTAL_BYTES = MANUAL_UPLOAD_MAX_EXPANDED_BYTES;
 
@@ -26,7 +26,7 @@ export function prepareTypesetImages(
 ): PreparedTypesetImages {
   if (!files.length) throw new Error("请选择至少一张成图");
   if (files.length > TYPESET_IMAGE_MAX_FILES) {
-    throw new Error("每个成图版本最多包含 100 张图片");
+    throw new Error(`每个成图版本最多包含 ${MAX_WORK_PAGES} 张图片`);
   }
   const totalBytes = files.reduce((total, file) => total + file.size, 0);
   if (totalBytes > TYPESET_IMAGE_MAX_TOTAL_BYTES) {

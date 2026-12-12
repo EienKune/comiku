@@ -56,3 +56,18 @@ test("typeset images reject unsupported formats", () => {
     /只支持 PNG、JPEG 或 WebP/,
   );
 });
+
+test("direct image uploads accept long works while retaining the byte budget", () => {
+  const files = Array.from({ length: 1000 }, (_, i) =>
+    upload(String(i + 1) + ".png"),
+  );
+  assert.equal(prepareTypesetImages(files).images.length, 1000);
+  assert.throws(
+    () => prepareTypesetImages([...files, upload("extra.png")]),
+    /1000/,
+  );
+  assert.throws(
+    () => prepareTypesetImages(files.map((f) => ({ ...f, size: 1024 * 1024 }))),
+    /250 MiB/,
+  );
+});

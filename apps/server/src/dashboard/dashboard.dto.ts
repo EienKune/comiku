@@ -1,8 +1,9 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   ReviewStatus,
   WorkEventAction,
   WorkflowStatus,
+  WorkStage,
 } from "../generated/prisma/client.js";
 
 export class WorkflowCountDto {
@@ -23,6 +24,8 @@ export class DashboardActivityDto {
   @ApiProperty({ type: String }) workTitle!: string;
   @ApiProperty({ enum: WorkEventAction, enumName: "WorkEventAction" })
   action!: WorkEventAction;
+  @ApiPropertyOptional({ enum: WorkStage, nullable: true })
+  stage?: WorkStage | null;
   @ApiProperty({ type: String, nullable: true }) actorName!: string | null;
   @ApiProperty({ type: String, format: "date-time" }) createdAt!: string;
 }

@@ -557,6 +557,11 @@ test("work participation, review blocking, audit and dashboard lifecycle", async
         stage: "translate",
         confirmClearDraft: true,
         impactImageIds: initial.data.images.map((i) => i.id),
+        impactTranslationHeads: await translationPageHeads(
+          db,
+          workId,
+          translator.user.id,
+        ),
         expectedRevision: startedTranslation.data.mutation!.workRevision,
         idempotencyKey: randomUUID(),
       },
@@ -1278,6 +1283,42 @@ test("work participation, review blocking, audit and dashboard lifecycle", async
       proofreadStarted.data.mutation?.workflowStatus,
       "proofreading",
     );
+    // Saving another entry can leave the parent work revision unchanged.
+    const beforeExit = await request<{
+      revision: number;
+      proofreadDraftStamp: string;
+    }>(proofreader.browser, "GET", `/api/works/${workId}`);
+    assert.ok(beforeExit.data.proofreadDraftStamp);
+    const secondProofSave = await request<TranslationEntryResponse>(
+      proofreader.browser,
+      "PATCH",
+      `/api/translation-entries/${secondEntryId}`,
+      {
+        ...firstLease,
+        expectedRevision: proofreadStarted.data.revision,
+        expectedEditorEpoch: proofreadStarted.data.mutation!.editorEpoch,
+        translatedText: "另一窗口的新校对",
+      },
+    );
+    assert.equal(secondProofSave.status, 200);
+    for (const proofreadDraftStamp of [
+      undefined,
+      beforeExit.data.proofreadDraftStamp,
+    ]) {
+      const staleExit = await request(
+        proofreader.browser,
+        "POST",
+        `/api/works/${workId}/stages/leave`,
+        {
+          stage: "proofread",
+          expectedRevision: beforeExit.data.revision,
+          idempotencyKey: randomUUID(),
+          confirmClearDraft: true,
+          proofreadDraftStamp,
+        },
+      );
+      assert.equal(staleExit.status, 409);
+    }
     const frozenVersions = await db.translationVersion.findMany({
       where: { workId },
       orderBy: { versionNumber: "asc" },
@@ -1345,7 +1386,7 @@ test("work participation, review blocking, audit and dashboard lifecycle", async
     assert.equal(completedVersions[2].kind, "proofread_submission");
     assert.equal(
       completedVersions[2].entries[0].translatedText,
-      "校对首次修改",
+      "另一窗口的新校对",
     );
     assert.equal(proofSubmitted.data.typesetHandoffStartedAt, null);
     const proofreadingGraceEdit = await request<TranslationEntryResponse>(
@@ -1353,7 +1394,7 @@ test("work participation, review blocking, audit and dashboard lifecycle", async
       "PATCH",
       `/api/translation-entries/${secondEntryId}`,
       {
-        expectedRevision: proofreadStarted.data.revision,
+        expectedRevision: secondProofSave.data.revision,
         expectedEditorEpoch: proofSubmitted.data.editorEpoch,
         translatedText: "校对提交后的最终修正",
       },
@@ -1390,7 +1431,7 @@ test("work participation, review blocking, audit and dashboard lifecycle", async
       "PATCH",
       `/api/translation-entries/${secondEntryId}`,
       {
-        expectedRevision: proofreadStarted.data.revision,
+        expectedRevision: secondProofSave.data.revision,
         expectedEditorEpoch: cancelledProofread.data.editorEpoch,
         ...secondLease,
         translatedText: "取消提交后的校对修正",

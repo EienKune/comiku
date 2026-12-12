@@ -3,6 +3,7 @@ import test from "node:test";
 import { mapWorkEventNotification } from "../src/notifications/notification-work-event-mapper.js";
 import {
   notificationPreview,
+  materialChangeMessage,
   normalizeNotificationEvent,
 } from "../src/notifications/notification-events.js";
 
@@ -210,4 +211,38 @@ test("page-stage personal submissions notify only when the whole work advances",
     assert.equal(legacy.type, "stage_submitted");
     assert.equal(legacy.stage, stage);
   }
+});
+
+test("long revisions preserve the full page snapshot and keep fragmented notifications short", () => {
+  const revision = (pages: number[]) =>
+    normalizeNotificationEvent(
+      mapWorkEventNotification(
+        {
+          ...source,
+          action: "typeset_version_uploaded",
+          detail: {
+            operation: "typeset-page-save",
+            isRevision: true,
+            affectedPageNumbers: pages,
+            affectsSupplement: true,
+          },
+        },
+        1,
+      )!,
+    );
+  const all = Array.from({ length: 1000 }, (_, i) => i + 1);
+  for (const length of [101, 1000]) {
+    const pages = all.slice(0, length);
+    const event = revision(pages);
+    assert.deepEqual(event.snapshot.affectedPageNumbers, pages);
+    assert.match(
+      materialChangeMessage(event.snapshot),
+      new RegExp(`第1–${length}页及补充图`),
+    );
+  }
+  const sparse = all.filter((n) => n % 2 !== 0);
+  const event = revision(sparse);
+  assert.deepEqual(event.snapshot.affectedPageNumbers, sparse);
+  assert.match(materialChangeMessage(event.snapshot), /共 500 页及补充图/);
+  assert.throws(() => revision([...all, 1001]));
 });

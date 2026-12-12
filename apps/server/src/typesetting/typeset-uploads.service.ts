@@ -1,3 +1,5 @@
+import { mapStorageBatches } from "../files/map-storage-batches.js";
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import {
   planTypesetPageMappings,
   type BatchPageMapping,
@@ -130,7 +132,9 @@ export class TypesetUploadsService implements OnModuleInit, OnModuleDestroy {
     await this.assertActor(actorId);
     await this.cleanupExpired();
     if (!input.files.length || input.files.length > TYPESET_BATCH_MAX_FILES)
-      throw new BadRequestException("整批最多选择 200 个文件");
+      throw new BadRequestException(
+        `整批最多选择 ${TYPESET_BATCH_MAX_FILES} 个文件`,
+      );
     if (
       input.files.reduce((total, file) => total + file.size, 0) >
       this.environment.typesetBatchMaxBytes
@@ -166,21 +170,23 @@ export class TypesetUploadsService implements OnModuleInit, OnModuleDestroy {
         actorId,
         expiresAt: new Date(Date.now() + lifetimeMs),
         files: {
-          create: input.files.map((file, orderIndex) => {
-            const fileId = randomUUID();
-            return {
-              id: fileId,
-              orderIndex,
-              sourceName: file.sourceName,
-              objectKey:
-                file.contentType === "application/zip"
-                  ? `staging/typeset-upload/${id}/${fileId}`
-                  : `${immutablePrefix}${id}/${fileId}`,
-              contentType: file.contentType,
-              size: BigInt(file.size),
-              checksum: file.checksum,
-            };
-          }),
+          createMany: {
+            data: input.files.map((file, orderIndex) => {
+              const fileId = randomUUID();
+              return {
+                id: fileId,
+                orderIndex,
+                sourceName: file.sourceName,
+                objectKey:
+                  file.contentType === "application/zip"
+                    ? `staging/typeset-upload/${id}/${fileId}`
+                    : `${immutablePrefix}${id}/${fileId}`,
+                contentType: file.contentType,
+                size: BigInt(file.size),
+                checksum: file.checksum,
+              };
+            }),
+          },
         },
       },
       include: details,
@@ -289,89 +295,87 @@ export class TypesetUploadsService implements OnModuleInit, OnModuleDestroy {
       expiresAt: session.expiresAt.toISOString(),
       maxWorks: this.environment.typesetBatchMaxWorks,
       maxTotalBytes: this.environment.typesetBatchMaxBytes,
-      files: await Promise.all(
-        session.files.map(async (file) => {
-          const target =
-            signWrites &&
-            !["processed", "verifying"].includes(file.status) &&
-            session.status !== "extracting"
-              ? await this.files.signedStagingWriteUrl(
-                  {
-                    key: file.objectKey,
-                    contentType: file.contentType,
-                    size: Number(file.size),
-                    checksum: file.checksum,
-                    immutable: file.objectKey.startsWith(immutablePrefix),
-                  },
-                  Math.min(
-                    900,
-                    Math.max(
-                      1,
-                      Math.floor(
-                        (session.expiresAt.getTime() - Date.now()) / 1000,
-                      ),
+      files: await mapStorageBatches(session.files, async (file) => {
+        const target =
+          signWrites &&
+          !["processed", "verifying"].includes(file.status) &&
+          session.status !== "extracting"
+            ? await this.files.signedStagingWriteUrl(
+                {
+                  key: file.objectKey,
+                  contentType: file.contentType,
+                  size: Number(file.size),
+                  checksum: file.checksum,
+                  immutable: file.objectKey.startsWith(immutablePrefix),
+                },
+                Math.min(
+                  900,
+                  Math.max(
+                    1,
+                    Math.floor(
+                      (session.expiresAt.getTime() - Date.now()) / 1000,
                     ),
                   ),
-                )
-              : null;
-          const archive = file.contentType === "application/zip";
-          const container = typesetName(file.sourceName, archive);
-          return {
-            id: file.id,
-            size: Number(file.size),
-            checksum: file.checksum,
-            contentType: file.contentType,
-            uploadMissing: file.error === missingUploadError,
-            sourceName: file.sourceName,
-            archive,
-            status: file.status,
-            error: file.error,
-            upload: target
-              ? {
-                  url: target.url,
-                  method: "PUT" as const,
-                  headers: target.headers,
-                  expiresAt: new Date(
-                    Date.now() + target.expiresInSeconds * 1000,
-                  ).toISOString(),
-                }
-              : null,
-            images: file.images.map((image) => {
-              const named = typesetName(image.sourceName);
-              const conflict =
-                archive &&
-                container.workNumber !== null &&
-                named.workNumber !== null &&
-                container.workNumber !== named.workNumber;
-              const workNumber = conflict
-                ? null
-                : archive
-                  ? (container.workNumber ?? named.workNumber)
-                  : named.workNumber;
-              const warnings: string[] = [];
-              if (conflict)
-                warnings.push("包内编号与包名冲突，请拆组或明确指定目标");
-              if (!workNumber)
-                warnings.push("无法自动匹配作品编号，请明确指定目标");
-              if (!image.sourceName.includes("成图"))
-                warnings.push("文件名没有成图标识，请核对实际图片");
-              if (file.sourceName.includes("嵌字交接"))
-                warnings.push("疑似原图交接包，请确认上传的是成图");
-              return {
-                id: image.id,
-                uploadFileId: file.id,
-                sourceName: image.sourceName,
-                width: image.width,
-                height: image.height,
-                size: Number(image.fileObject.size),
-                workNumber,
-                pageNumber: named.pageNumber,
-                warnings,
-              };
-            }),
-          };
-        }),
-      ),
+                ),
+              )
+            : null;
+        const archive = file.contentType === "application/zip";
+        const container = typesetName(file.sourceName, archive);
+        return {
+          id: file.id,
+          size: Number(file.size),
+          checksum: file.checksum,
+          contentType: file.contentType,
+          uploadMissing: file.error === missingUploadError,
+          sourceName: file.sourceName,
+          archive,
+          status: file.status,
+          error: file.error,
+          upload: target
+            ? {
+                url: target.url,
+                method: "PUT" as const,
+                headers: target.headers,
+                expiresAt: new Date(
+                  Date.now() + target.expiresInSeconds * 1000,
+                ).toISOString(),
+              }
+            : null,
+          images: file.images.map((image) => {
+            const named = typesetName(image.sourceName);
+            const conflict =
+              archive &&
+              container.workNumber !== null &&
+              named.workNumber !== null &&
+              container.workNumber !== named.workNumber;
+            const workNumber = conflict
+              ? null
+              : archive
+                ? (container.workNumber ?? named.workNumber)
+                : named.workNumber;
+            const warnings: string[] = [];
+            if (conflict)
+              warnings.push("包内编号与包名冲突，请拆组或明确指定目标");
+            if (!workNumber)
+              warnings.push("无法自动匹配作品编号，请明确指定目标");
+            if (!image.sourceName.includes("成图"))
+              warnings.push("文件名没有成图标识，请核对实际图片");
+            if (file.sourceName.includes("嵌字交接"))
+              warnings.push("疑似原图交接包，请确认上传的是成图");
+            return {
+              id: image.id,
+              uploadFileId: file.id,
+              sourceName: image.sourceName,
+              width: image.width,
+              height: image.height,
+              size: Number(image.fileObject.size),
+              workNumber,
+              pageNumber: named.pageNumber,
+              warnings,
+            };
+          }),
+        };
+      }),
     };
   }
 
@@ -498,7 +502,11 @@ export class TypesetUploadsService implements OnModuleInit, OnModuleDestroy {
           if (
             Number(totals._sum.size ?? 0) + Number(file.size) >
               this.environment.typesetBatchMaxBytes ||
-            imageCount + 1 > this.environment.typesetBatchMaxWorks * 100
+            imageCount + 1 >
+              Math.max(
+                MAX_WORK_PAGES,
+                this.environment.typesetBatchMaxWorks * 100,
+              )
           )
             throw new BadRequestException("整批图片超过容量或数量上限");
           const completed = await tx.typesetUploadVerification.updateMany({
@@ -734,7 +742,10 @@ export class TypesetUploadsService implements OnModuleInit, OnModuleDestroy {
           if (
             totalBytes + expanded > this.environment.typesetBatchMaxBytes ||
             totalImages + group.images.length >
-              this.environment.typesetBatchMaxWorks * 100
+              Math.max(
+                MAX_WORK_PAGES,
+                this.environment.typesetBatchMaxWorks * 100,
+              )
           )
             throw new Error("解包后的整批图片超过容量或数量上限");
           const images: Prisma.TypesetUploadImageUncheckedCreateWithoutUploadFileInput[] =
@@ -779,7 +790,7 @@ export class TypesetUploadsService implements OnModuleInit, OnModuleDestroy {
               data: {
                 status: "processed",
                 error: null,
-                images: { create: images },
+                images: { createMany: { data: images } },
               },
             });
           });

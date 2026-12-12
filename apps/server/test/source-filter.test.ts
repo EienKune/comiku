@@ -123,6 +123,10 @@ test("all Work scopes and album queries constrain a single direct source row", a
         }),
       },
       work: {
+        groupBy: async ({ where }: { where: unknown }) => {
+          wheres.push(where);
+          return [];
+        },
         count: async ({ where }: { where: unknown }) => {
           wheres.push(where);
           return 0;
