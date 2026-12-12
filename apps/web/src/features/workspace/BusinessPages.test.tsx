@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import {
   QueryClient,
@@ -167,6 +168,10 @@ test("work view filters role vacancies and batch claims selected works from the 
   fireEvent.click(await screen.findByRole("button", { name: "批量认领" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "选择" }));
   fireEvent.click(await screen.findByRole("button", { name: "确认认领" }));
+  expect(post).not.toHaveBeenCalled();
+  const confirm = await screen.findByRole("dialog", { name: "批量认领翻译？" });
+  expect(confirm.textContent).toContain("1 部作品");
+  fireEvent.click(within(confirm).getByRole("button", { name: "确认接取" }));
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
       "/api/works/stages/claims",
@@ -179,6 +184,146 @@ test("work view filters role vacancies and batch claims selected works from the 
               expectedRevision: 3,
             }),
           ],
+        }),
+      }),
+    ),
+  );
+});
+
+test("personal recommendations open the first active role and explicitly claim only chosen pages in multiplayer", async () => {
+  const user: CurrentUser = {
+    canSkipProofreading: false,
+    id: "00000000-0000-4000-8000-000000000001",
+    username: "member",
+    displayName: "译者",
+    roles: ["translator", "typesetter"],
+    languageCapabilities: ["ja"],
+    isActive: true,
+    mustChangePassword: false,
+    revision: 1,
+    permissions: [
+      "dashboard:read",
+      "works:read",
+      "works:translate",
+      "works:typeset",
+    ],
+  };
+  const work = {
+    id: "00000000-0000-4000-8000-000000000010",
+    workNumber: 10,
+    authorId: "00000000-0000-4000-8000-000000000020",
+    authorName: "测试作者",
+    title: "待认领作品",
+    sourceLanguage: "ja",
+    collaborationMode: "multi",
+    workflowStatus: "pending_typeset",
+    reviewStatus: "normal",
+    revision: 3,
+    imageCount: 3,
+    coverImageId: null,
+    participantCount: 0,
+    updatedAt: "2026-09-08T00:00:00.000Z",
+    personalTasks: [
+      {
+        stage: "typeset",
+        readyToStart: true,
+        availablePageCount: 2,
+        contributionCurrent: false,
+      },
+    ],
+  };
+  const detail = {
+    ...work,
+    images: ["one", "two", "three"].map((id, orderIndex) => ({
+      id,
+      orderIndex,
+    })),
+    participants: [
+      {
+        id: "a",
+        displayName: "客人",
+        userId: "other",
+        stage: "typeset",
+        joinedAt: "2026-01-01",
+        leftAt: null,
+        assignedImageIds: ["one"],
+      },
+    ],
+    pageAssignments: [
+      {
+        workImageId: "one",
+        participantId: "a",
+        stage: "typeset",
+        userId: "other",
+        submittedAt: null,
+      },
+    ],
+  };
+  vi.spyOn(client, "GET").mockImplementation((async (
+    path: string,
+    options?: { params?: { query?: { view?: string } } },
+  ) => ({
+    data:
+      path === "/api/dashboard/summary"
+        ? {
+            totalWorks: 1,
+            workflowCounts: [],
+            myWorkflowCounts: [],
+            reviewCounts: [],
+            pendingCandidates: null,
+            myParticipatingWorks: 0,
+            recentActivity: [],
+          }
+        : path === "/api/works/{id}"
+          ? detail
+          : options?.params?.query?.view === "recommended"
+            ? { items: [work], total: 1 }
+            : { items: [], total: 0 },
+    response: new Response(null, { status: 200 }),
+  })) as never);
+  const post = vi.spyOn(client, "POST").mockResolvedValue({
+    data: detail,
+    response: new Response(null, { status: 200 }),
+  } as never);
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={["/"]}>
+        <Routes>
+          <Route element={<WorkspaceTestShell user={user} />}>
+            <Route path="/" element={<DashboardPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const button = await screen.findByRole("button", { name: /选页接取嵌字/ });
+  expect(
+    screen.getByRole("link", { name: "查看全部推荐" }).getAttribute("href"),
+  ).toBe("/works?view=work&tab=typeset");
+  expect(
+    queryClient.getQueryCache().find({ queryKey: ["work", work.id] }),
+  ).toBeUndefined();
+  expect(
+    queryClient.getQueryCache().find({ queryKey: ["work-lightbox", work.id] }),
+  ).toBeUndefined();
+  fireEvent.click(button);
+  const dialog = await screen.findByRole("dialog", { name: "嵌字页分工" });
+  expect(
+    within(dialog).queryByRole("checkbox", { name: "选择第 1 页" }),
+  ).toBeNull();
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(dialog).getByRole("checkbox", { name: "选择第 2 页" }),
+  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "认领 1 页" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      "/api/works/{id}/stages/claim",
+      expect.objectContaining({
+        body: expect.objectContaining({
+          stage: "typeset",
+          imageIds: ["two"],
+          expectedRevision: 3,
         }),
       }),
     ),
@@ -279,6 +424,9 @@ test("dashboard shows personal tasks and distinct role recommendations, refreshi
   expect(
     screen.getByRole("button", { name: "接取嵌字 · 上游未完成" }),
   ).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "查看全部推荐" }).getAttribute("href"),
+  ).toBe("/works?view=work&tab=translate");
   expect(screen.queryByRole("tab", { name: /翻译中/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "接取翻译" }));
   await waitFor(() =>
@@ -300,8 +448,8 @@ test("dashboard shows personal tasks and distinct role recommendations, refreshi
     screen.getByRole("link", { name: "查看全部待办" }).getAttribute("href"),
   ).toBe("/works?view=work&tab=todo");
   expect(get).toHaveBeenCalledWith(
-    "/api/works",
-    expect.objectContaining({ params: { query: { view: "todo", limit: 8 } } }),
+    "/api/works/overview",
+    expect.objectContaining({ params: { query: { view: "todo" } } }),
   );
 });
 
@@ -450,7 +598,7 @@ test("work timelines translate started, cancelled submission and skipped proofre
       id: crypto.randomUUID(),
       action,
       actorName: "合成成员",
-      stage: "translate",
+      detail: { stage: "translate" },
       createdAt: "2026-11-17T00:00:00Z",
     })),
   };
@@ -474,7 +622,7 @@ test("work timelines translate started, cancelled submission and skipped proofre
     </QueryClientProvider>,
   );
   await screen.findByText("事件记录");
-  for (const label of ["开始制作", "撤回阶段提交", "跳过校对"])
+  for (const label of ["开始翻译", "撤回翻译提交", "跳过校对"])
     expect(screen.getByText(label)).toBeTruthy();
   for (const action of actions) expect(screen.queryByText(action)).toBeNull();
 });
@@ -709,7 +857,10 @@ test("refreshes the typeset upload revision after downloading a handoff package"
   const uploadEntry = await screen.findByLabelText("成图图片");
   expect((uploadEntry as HTMLInputElement).disabled).toBe(true);
   fireEvent.click(
-    await screen.findByRole("button", { name: "下载交接包并开始嵌字" }),
+    await screen.findByRole("button", { name: "开始嵌字并下载" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "确认开始并下载" }),
   );
   await waitFor(() =>
     expect(

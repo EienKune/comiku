@@ -1,10 +1,9 @@
+import { workViewPrefixes } from "./work-cache";
 import { queryClient } from "../account/api";
 export async function refreshReviewViews(workId: string) {
   await Promise.all(
     [
-      "works",
-      "dashboard",
-      "dashboard-works",
+      ...workViewPrefixes,
       "reviews",
       "review",
       "work",

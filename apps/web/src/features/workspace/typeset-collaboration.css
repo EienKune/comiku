@@ -89,6 +89,9 @@
   max-height: 75vh;
   min-width: 0;
 }
+.typeset-compare-images .typeset-image-frame {
+  display: block;
+}
 .typeset-compare-images img {
   width: calc(100% * var(--typeset-zoom));
   max-width: none;
@@ -146,4 +149,47 @@
 }
 .typeset-collaboration-feedback > button {
   justify-self: start;
+}
+
+.typeset-image-frame {
+  display: grid;
+  position: relative;
+  place-items: center;
+  min-width: 0;
+  min-height: 3rem;
+}
+.typeset-collaboration-grid .typeset-image-frame {
+  height: 180px;
+}
+:where(.typeset-image-frame) > img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.typeset-image-check {
+  position: absolute;
+  bottom: var(--space-2);
+}
+.typeset-image-retry {
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+}
+
+.typeset-page-ranges summary {
+  cursor: pointer;
+  color: var(--color-text);
+}
+.typeset-page-ranges[open] {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.typeset-page-ranges > div {
+  max-height: 6rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding-top: var(--space-1);
 }

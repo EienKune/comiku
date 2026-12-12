@@ -1,24 +1,31 @@
 import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { useAccount } from "./account-context";
-import { MembersPage } from "./AccountsPage";
-import { ProfilePage, PasswordPage } from "./ProfilePage";
 import { LoadingState, SectionHeading } from "./forms";
 
+const MembersPage = lazy(async () => ({
+  default: (await import("./AccountsPage")).MembersPage,
+}));
+const ProfilePage = lazy(async () => ({
+  default: (await import("./ProfilePage")).ProfilePage,
+}));
+const PasswordPage = lazy(async () => ({
+  default: (await import("./ProfilePage")).PasswordPage,
+}));
 const DashboardPage = lazy(async () => ({
-  default: (await import("../workspace/BusinessPages")).DashboardPage,
+  default: (await import("../workspace/DashboardPage")).DashboardPage,
 }));
 const AuthorsPage = lazy(async () => ({
-  default: (await import("../workspace/BusinessPages")).AuthorsPage,
+  default: (await import("../workspace/AuthorsPage")).AuthorsPage,
 }));
 const AuthorDetailPage = lazy(async () => ({
-  default: (await import("../workspace/BusinessPages")).AuthorDetailPage,
+  default: (await import("../workspace/AuthorDetailPage")).AuthorDetailPage,
 }));
 const CandidatesPage = lazy(async () => ({
-  default: (await import("../workspace/BusinessPages")).CandidatesPage,
+  default: (await import("../workspace/CandidatesPage")).CandidatesPage,
 }));
 const WorksPage = lazy(async () => ({
-  default: (await import("../workspace/BusinessPages")).WorksPage,
+  default: (await import("../workspace/WorksPage")).WorksPage,
 }));
 const WorkSeriesDirectoryPage = lazy(async () => ({
   default: (await import("../workspace/WorkSeriesPages"))
@@ -28,20 +35,20 @@ const WorkSeriesDetailPage = lazy(async () => ({
   default: (await import("../workspace/WorkSeriesPages")).WorkSeriesDetailPage,
 }));
 const WorkDetailPage = lazy(async () => ({
-  default: (await import("../workspace/BusinessPages")).WorkDetailPage,
+  default: (await import("../workspace/WorkDetailPage")).WorkDetailPage,
 }));
 const TranslationEditorPage = lazy(async () => ({
   default: (await import("../editor/TranslationEditorPage"))
     .TranslationEditorPage,
 }));
 const ReviewsPage = lazy(async () => ({
-  default: (await import("../workspace/BusinessPages")).ReviewsPage,
+  default: (await import("../workspace/ReviewsPage")).ReviewsPage,
 }));
 const ReviewDetailPage = lazy(async () => ({
-  default: (await import("../workspace/BusinessPages")).ReviewDetailPage,
+  default: (await import("../workspace/ReviewsPage")).ReviewDetailPage,
 }));
 const BusinessAuditPage = lazy(async () => ({
-  default: (await import("../workspace/BusinessPages")).BusinessAuditPage,
+  default: (await import("../workspace/BusinessAuditPage")).BusinessAuditPage,
 }));
 const SystemManagementPage = lazy(async () => ({
   default: (await import("../system/SystemManagementPage"))
@@ -54,7 +61,12 @@ const ContributionsPage = lazy(async () => ({
 
 export function WorkspaceRoutes() {
   const user = useAccount();
-  if (user.mustChangePassword) return <PasswordPage />;
+  if (user.mustChangePassword)
+    return (
+      <Suspense fallback={<LoadingState />}>
+        <PasswordPage />
+      </Suspense>
+    );
   return (
     <Suspense fallback={<LoadingState />}>
       <Routes>

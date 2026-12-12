@@ -1,3 +1,4 @@
+import { MAX_TYPESET_IMAGES } from "./typeset-limits";
 import type { components } from "@comiku/api-client";
 import { authenticatedFetch, client, unwrap } from "../account/api";
 import { pollTransfer } from "./transfers-api";
@@ -125,7 +126,7 @@ async function uploadTypesetFilesInternal(
   const { signal, onProgress, onSession } = options;
   if (!files.length) throw new Error("请选择成图或 ZIP");
   if (
-    files.length > 200 ||
+    files.length > MAX_TYPESET_IMAGES ||
     files.reduce((sum, file) => sum + file.size, 0) >
       (options.maxTotalBytes ?? 512 * 1024 * 1024)
   )

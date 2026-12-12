@@ -59,3 +59,23 @@
   outline: 2px solid var(--color-brand-500);
   outline-offset: 2px;
 }
+
+.editor-page-preview__caption {
+  flex-wrap: wrap;
+}
+.editor-page-preview__caption .is-mine {
+  font-weight: 700;
+  color: var(--color-text);
+}
+.editor-page-review {
+  margin-block: var(--space-3);
+  padding: var(--space-3);
+  background: var(--color-surface-muted);
+  border-radius: var(--radius-md);
+  max-height: 20vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.editor-page-review p {
+  margin: 0;
+}

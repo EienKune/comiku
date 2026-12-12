@@ -38,6 +38,9 @@
 .stage-member-summary__preview {
   overflow: hidden;
 }
+.workspace-stage-row .stage-member-summary__preview:not(.is-compact) {
+  flex-wrap: wrap;
+}
 .stage-member-summary__preview.is-compact {
   gap: 0;
   overflow: visible;

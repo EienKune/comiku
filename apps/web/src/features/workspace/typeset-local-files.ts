@@ -1,3 +1,4 @@
+import { MAX_TYPESET_IMAGES } from "./typeset-limits";
 import { Unzip, UnzipInflate } from "fflate";
 import { typesetImageDimensions } from "./typeset-image-dimensions";
 import {
@@ -29,7 +30,7 @@ async function expandArchive(
   file: File,
   signal?: AbortSignal,
   remainingBytes = 512 * MiB,
-  remainingImages = 200,
+  remainingImages = MAX_TYPESET_IMAGES,
 ) {
   const entries: { name: string; chunks: Uint8Array[]; size: number }[] = [];
   let total = 0,
@@ -47,11 +48,13 @@ async function expandArchive(
       failure = new Error(`${file.name}：ZIP 包含越界路径或超过两层目录`);
       return;
     }
-    if (entry.name.endsWith("/")) return;
-    if (++count > 1000) {
+    // Bound metadata and directories independently of usable pages, including
+    // archives with one macOS sidecar per image.
+    if (++count > 2 * MAX_TYPESET_IMAGES + 32) {
       failure = new Error(`${file.name}：ZIP 条目过多`);
       return;
     }
+    if (entry.name.endsWith("/") || parts.at(-1)?.startsWith(".")) return;
     if (/\.(zip|rar|7z|tar|gz)$/i.test(entry.name)) {
       failure = new Error("不支持嵌套压缩包");
       return;
@@ -130,7 +133,7 @@ export async function prepareLocalTypesetImages(
   let bytes = 0;
   if (
     !files.length ||
-    files.length > 200 ||
+    files.length > MAX_TYPESET_IMAGES ||
     files.reduce((sum, file) => sum + file.size, 0) > 512 * MiB
   )
     throw new Error("所选文件超过整批数量或 512 MiB 容量上限");
@@ -147,14 +150,16 @@ export async function prepareLocalTypesetImages(
             input,
             options.signal,
             512 * MiB - bytes,
-            200 - images.length,
+            MAX_TYPESET_IMAGES - images.length,
           )
         : [input];
       for (const file of entries) {
         options.signal?.throwIfAborted();
         bytes += file.size;
-        if (images.length >= 200 || bytes > 512 * MiB)
-          throw new Error("解压后超过整批 200 张或 512 MiB 容量上限");
+        if (images.length >= MAX_TYPESET_IMAGES || bytes > 512 * MiB)
+          throw new Error(
+            `解压后超过整批 ${MAX_TYPESET_IMAGES} 张或 512 MiB 容量上限`,
+          );
         if (!file.size || file.size > 25 * MiB || file.name.length > 255)
           throw new Error(`${file.name} 为空、名称过长或超过单图容量上限`);
         const { width, height } = await typesetImageDimensions(file);

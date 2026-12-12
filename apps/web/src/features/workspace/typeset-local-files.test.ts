@@ -91,3 +91,25 @@ test("releases prior preview objects when a later input fails, and stops an abor
     }),
   ).rejects.toMatchObject({ name: "AbortError" });
 });
+
+test("counts image pages separately from archive metadata and bounds both", async () => {
+  function book(n: number, ext = "png") {
+    return zip({
+      "notes.txt": new Uint8Array([1]),
+      "__MACOSX/._1.png": new Uint8Array([1]),
+      ...Object.fromEntries(
+        Array.from({ length: n }, (_, i) => [
+          String(i) + "." + ext,
+          new Uint8Array([1]),
+        ]),
+      ),
+    });
+  }
+  const images = await prepareLocalTypesetImages([book(1000)]);
+  expect(images).toHaveLength(1000);
+  releaseLocalTypesetImages(images);
+  await expect(prepareLocalTypesetImages([book(1001)])).rejects.toThrow(/数量/);
+  await expect(prepareLocalTypesetImages([book(2100, "txt")])).rejects.toThrow(
+    /条目/,
+  );
+});
