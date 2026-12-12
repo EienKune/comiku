@@ -98,7 +98,7 @@ const base = {
   images: [image, { ...image, id: "page-two", orderIndex: 1, entries: [] }],
 };
 
-function setup(editor = base) {
+function setup(editor = base, search = "") {
   vi.spyOn(client, "GET").mockImplementation(
     async (path) =>
       ({
@@ -123,7 +123,7 @@ function setup(editor = base) {
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <MemoryRouter initialEntries={["/works/work/editor"]}>
+      <MemoryRouter initialEntries={["/works/work/editor" + search]}>
         <Routes>
           <Route element={<Outlet context={user} />}>
             <Route
@@ -502,8 +502,9 @@ test("saves the exact owned draft before submitting without a second completion 
   await waitFor(() =>
     expect((text as HTMLTextAreaElement).disabled).toBe(false),
   );
+  fireEvent.load(await screen.findByAltText("第 1 页"));
   fireEvent.change(text, { target: { value: "保存后直接提交" } });
-  fireEvent.click(screen.getByRole("button", { name: "提交翻译" }));
+  fireEvent.click(screen.getByRole("button", { name: "提交我的 1 页" }));
   await waitFor(() =>
     expect(client.POST).toHaveBeenCalledWith(
       "/api/works/{id}/stages/submit",
@@ -570,7 +571,7 @@ test("keeps punctuation approval open after synchronizing a dirty draft in the s
   fireEvent.change(screen.getByDisplayValue("旧译文"), {
     target: { value: "保存后,允许提交" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "提交翻译" }));
+  fireEvent.click(screen.getByRole("button", { name: "提交我的 1 页" }));
   expect(
     await screen.findByRole("dialog", { name: "提交翻译阶段？" }),
   ).toBeTruthy();
@@ -634,15 +635,16 @@ test("loads a changed cloud draft for review before sending exact pending page h
         response: new Response(null, { status: 200 }),
       }) as never,
   );
-  fireEvent.click(screen.getByRole("button", { name: "提交翻译" }));
+  fireEvent.click(screen.getByRole("button", { name: "提交我的 1 页" }));
   expect(await screen.findByText(/云端负责页或归属已变化/)).toBeTruthy();
   expect(screen.getByDisplayValue("另一设备最新译文")).toBeTruthy();
+  fireEvent.load(await screen.findByAltText("第 1 页"));
   expect(
     (vi.mocked(client.POST).mock.calls as unknown as [string, unknown][]).some(
       ([path]) => path === "/api/works/{id}/stages/submit",
     ),
   ).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "提交翻译" }));
+  fireEvent.click(screen.getByRole("button", { name: "提交我的 1 页" }));
   await waitFor(() =>
     expect(client.POST).toHaveBeenCalledWith(
       "/api/works/{id}/stages/submit",
@@ -750,4 +752,156 @@ test("a qualified but unjoined reader keeps selectable readonly translation and 
         options.body.mode === "view",
     ),
   ).toBe(true);
+});
+
+const pageTwoOwner = {
+  ...base,
+  workflowStatus: "translating",
+  editStages: ["translate"],
+  submissionStage: "translate",
+  proofreadRequiresLease: false,
+  editableImageIds: ["page-two"],
+  assignedImageIds: ["page-two"],
+  pageAssignments: [
+    {
+      workImageId: "page-one",
+      userId: "another",
+      generation: 2,
+      submittedAt: null,
+      draftRevision: 1,
+    },
+    {
+      workImageId: "page-two",
+      userId: user.id,
+      generation: 4,
+      submittedAt: null,
+      draftRevision: 0,
+    },
+  ],
+};
+test.each(["pending_translate", "translating"] as const)(
+  "opens my first pending page and identifies other translators' pages in %s",
+  async (workflowStatus) => {
+    setup({ ...pageTwoOwner, workflowStatus });
+    expect(await screen.findByAltText("第 2 页")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /预览并跳转页面/ }));
+    const preview = await screen.findByRole("dialog", { name: "页面预览" });
+    expect(within(preview).getByText("他人负责")).toBeTruthy();
+    expect(within(preview).getByText("我待交")).toBeTruthy();
+    fireEvent.click(within(preview).getByRole("button", { name: /第 1 页/ }));
+    expect(await screen.findByText(/此页由其他成员负责/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "提交我的 1 页" })).toBeTruthy();
+  },
+);
+test("asks for confirmation on a teammate's page even after viewing the complete personal draft", async () => {
+  setup({
+    ...pageTwoOwner,
+    images: [
+      image,
+      {
+        ...image,
+        id: "page-two",
+        orderIndex: 1,
+        entries: [{ ...entry, id: "second", translatedText: "已经核对。" }],
+      },
+    ],
+  });
+  fireEvent.load(await screen.findByAltText("第 2 页"));
+  fireEvent.click(screen.getByRole("button", { name: "上一页" }));
+  fireEvent.load(await screen.findByAltText("第 1 页"));
+  fireEvent.click(screen.getByRole("button", { name: "提交我的 1 页" }));
+  const dialog = await screen.findByRole("dialog", { name: "提交翻译阶段？" });
+  expect(within(dialog).getByText(/提交第 2 页/)).toBeTruthy();
+  expect(
+    within(dialog).getByText("当前第 1 页不在本次提交范围内"),
+  ).toBeTruthy();
+  expect(within(dialog).queryByText(/本次未查看|没有标记|标点提示/)).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "返回修改" }));
+  expect(client.POST).not.toHaveBeenCalledWith(
+    "/api/works/{id}/stages/submit",
+    expect.anything(),
+  );
+});
+test("an explicit page link wins, but warns about unseen and empty assigned pages before submit", async () => {
+  setup(pageTwoOwner, "?page=1");
+  fireEvent.load(await screen.findByAltText("第 1 页"));
+  fireEvent.click(await screen.findByRole("button", { name: "提交我的 1 页" }));
+  const dialog = await screen.findByRole("dialog", { name: "提交翻译阶段？" });
+  expect(within(dialog).getByText("本次未查看 · 第 2 页")).toBeTruthy();
+  expect(within(dialog).getByText("没有标记 · 第 2 页")).toBeTruthy();
+  expect(client.POST).not.toHaveBeenCalledWith(
+    "/api/works/{id}/stages/submit",
+    expect.anything(),
+  );
+  vi.mocked(client.POST).mockResolvedValueOnce({
+    data: {
+      workflowStatus: "translating",
+      images: base.images,
+      pageAssignments: pageTwoOwner.pageAssignments.map((p) => ({
+        ...p,
+        stage: "translate",
+        submittedAt: p.userId === user.id ? "2026-12-12" : null,
+      })),
+    },
+    response: new Response(),
+  } as never);
+  fireEvent.click(within(dialog).getByRole("button", { name: "仍然提交" }));
+  await waitFor(() =>
+    expect(client.POST).toHaveBeenCalledWith(
+      "/api/works/{id}/stages/submit",
+      expect.objectContaining({
+        body: expect.objectContaining({
+          pageHeads: [{ imageId: "page-two", generation: 4, draftRevision: 0 }],
+        }),
+      }),
+    ),
+  );
+  expect(await screen.findByText(/全作还差 1 页/)).toBeTruthy();
+});
+test("submitted pages are excluded from the pending scope and its punctuation review", async () => {
+  const other = {
+    ...pageTwoOwner.pageAssignments[0],
+    userId: user.id,
+    submittedAt: "2026-12-12",
+  };
+  setup({
+    ...pageTwoOwner,
+    pageAssignments: [other, pageTwoOwner.pageAssignments[1]],
+    assignedImageIds: ["page-two", "page-one"],
+    images: [
+      { ...image, entries: [{ ...entry, translatedText: "不该,参与" }] },
+      base.images[1],
+    ],
+  });
+  fireEvent.load(await screen.findByAltText("第 2 页"));
+  fireEvent.click(await screen.findByRole("button", { name: "提交我的 1 页" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).queryByText(/本次未查看|标点提示/)).toBeNull();
+  expect(within(dialog).getByText("没有标记 · 第 2 页")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "返回修改" }));
+  expect(client.POST).not.toHaveBeenCalledWith(
+    "/api/works/{id}/stages/submit",
+    expect.anything(),
+  );
+});
+
+test("compact editor keeps submit and symbols visible, and exposes secondary tools by keyboard", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("max-width"),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  setup();
+  expect(await screen.findByRole("button", { name: "提交校对" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "符号" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "快捷键" })).toBeNull();
+  const trigger = screen.getByRole("button", { name: "工具" });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  expect(screen.getByRole("button", { name: "快捷键" })).toBe(
+    document.activeElement,
+  );
+  expect(screen.getByRole("button", { name: "导出 LabelPlus" })).toBeTruthy();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "导出 LabelPlus" })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 });

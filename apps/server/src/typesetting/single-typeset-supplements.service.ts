@@ -1,3 +1,4 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import {
   lockVerifiedTypesetSession,
   verifiedTypesetImage,
@@ -236,12 +237,14 @@ export class SingleTypesetSupplementsService {
         });
         if (!file) throw new ConflictException("新补充图文件不可用");
         if (
-          images.length >= 100 ||
+          images.length >= MAX_WORK_PAGES ||
           original.images.reduce((n, i) => n + Number(i.fileObject.size), 0) +
             Number(file.size) >
             250 * 1024 * 1024
         )
-          throw new ConflictException("完整成图不能超过100张或250MiB");
+          throw new ConflictException(
+            `完整成图不能超过${MAX_WORK_PAGES}张或250MiB`,
+          );
         supplementId = randomUUID();
         const image = {
           fileObjectId: file.id,
@@ -273,7 +276,9 @@ export class SingleTypesetSupplementsService {
           reviewedTranslationVersionId: original.reviewedTranslationVersionId,
           textReviewedAt: original.textReviewedAt,
           images: {
-            create: images.map((i, orderIndex) => ({ ...i, orderIndex })),
+            createMany: {
+              data: images.map((i, orderIndex) => ({ ...i, orderIndex })),
+            },
           },
         },
       });

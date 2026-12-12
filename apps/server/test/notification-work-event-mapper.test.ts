@@ -3,6 +3,7 @@ import test from "node:test";
 import { mapWorkEventNotification } from "../src/notifications/notification-work-event-mapper.js";
 import {
   notificationPreview,
+  materialChangeMessage,
   normalizeNotificationEvent,
 } from "../src/notifications/notification-events.js";
 
@@ -165,4 +166,83 @@ test("only formal material revisions and direct proofreading additions carry saf
       ?.addedProofreader,
     undefined,
   );
+});
+
+test("page-stage personal submissions notify only when the whole work advances", () => {
+  for (const [stage, current, next] of [
+    ["translate", "translating", "pending_proofread"],
+    ["typeset", "typesetting", "pending_publish"],
+  ]) {
+    const submit = {
+      ...source,
+      action: "stage_submitted",
+      fromWorkflowStatus: current,
+      toWorkflowStatus: current,
+      detail: {
+        stage,
+        operation: `submit:${stage}`,
+        participantIds: ["private"],
+      },
+    };
+    assert.equal(
+      mapWorkEventNotification(submit, 1),
+      null,
+      `${stage} first member`,
+    );
+    const final = mapWorkEventNotification(
+      { ...submit, toWorkflowStatus: next },
+      2,
+    )!;
+    assert.equal(final.type, "stage_submitted");
+    assert.equal(final.stage, stage);
+    assert.equal(final.ordinal, 2);
+    assert.equal(final.toWorkflowStatus, next);
+    // Old events without workflow facts remain readable; never infer personal
+    // completion from missing historical metadata or require new version keys.
+    const legacy = mapWorkEventNotification(
+      {
+        ...submit,
+        fromWorkflowStatus: null,
+        toWorkflowStatus: null,
+        detail: { stage },
+      },
+      3,
+    )!;
+    assert.equal(legacy.type, "stage_submitted");
+    assert.equal(legacy.stage, stage);
+  }
+});
+
+test("long revisions preserve the full page snapshot and keep fragmented notifications short", () => {
+  const revision = (pages: number[]) =>
+    normalizeNotificationEvent(
+      mapWorkEventNotification(
+        {
+          ...source,
+          action: "typeset_version_uploaded",
+          detail: {
+            operation: "typeset-page-save",
+            isRevision: true,
+            affectedPageNumbers: pages,
+            affectsSupplement: true,
+          },
+        },
+        1,
+      )!,
+    );
+  const all = Array.from({ length: 1000 }, (_, i) => i + 1);
+  for (const length of [101, 1000]) {
+    const pages = all.slice(0, length);
+    const event = revision(pages);
+    assert.deepEqual(event.snapshot.affectedPageNumbers, pages);
+    assert.match(
+      materialChangeMessage(event.snapshot),
+      new RegExp(`第1–${length}页及补充图`),
+    );
+  }
+  const sparse = all.filter((n) => n % 2 !== 0);
+  const event = revision(sparse);
+  assert.deepEqual(event.snapshot.affectedPageNumbers, sparse);
+  assert.match(materialChangeMessage(event.snapshot), /共 500 页及补充图/);
+  assert.throws(() => revision([...all, 1001]));
 });

@@ -1,3 +1,4 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import { Transform, Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
@@ -58,10 +59,14 @@ export class TypesetImportMappingDto {
 }
 export class ApplyTypesetImportDto extends TypesetDraftMutationDto {
   @ApiProperty({ type: String, format: "uuid" }) @IsUUID() sessionId!: string;
-  @ApiProperty({ type: TypesetImportMappingDto, isArray: true })
+  @ApiProperty({
+    type: TypesetImportMappingDto,
+    isArray: true,
+    maxItems: MAX_WORK_PAGES,
+  })
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(MAX_WORK_PAGES)
   @ValidateNested({ each: true })
   @Type(() => TypesetImportMappingDto)
   mappings!: TypesetImportMappingDto[];

@@ -1,3 +1,14 @@
+import { EditorFileActions } from "./EditorActionMenu";
+import {
+  assignmentLabels,
+  firstEditorPage,
+  pageReadOnlyReason,
+  pageReviewNotes,
+  pendingTranslations,
+  submissionResult,
+} from "./editor-pages";
+import { pageRanges } from "../../lib/page-ranges";
+import { invalidateWorkViews } from "../workspace/work-cache";
 import { workImageKey } from "../workspace/use-work-image-url";
 import { EditorPagePreview } from "./EditorPagePreview";
 import { EditorSubmissionCancelAction } from "./EditorSubmissionCancelAction";
@@ -40,7 +51,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { Link, Navigate, useParams } from "react-router";
+import { Link, Navigate, useLocation, useParams } from "react-router";
 import { ReviewRequestActions } from "../workspace/ReviewRequestActions";
 import { SkipProofreadingButton } from "../workspace/SkipProofreadingButton";
 import { Badge, Button, IconButton, SelectControl } from "../../components/ui";
@@ -204,6 +215,8 @@ const reviewStatusCopy = {
 
 export function TranslationEditorPage() {
   const { id: workId = "" } = useParams();
+  const { search } = useLocation();
+  const seen = useRef(new Set<string>());
   const user = useAccount();
   const queryClient = useQueryClient();
   const shortcuts = useEditorShortcuts(user.id);
@@ -219,7 +232,9 @@ export function TranslationEditorPage() {
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [savedAt, setSavedAt] = useState<Date | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | { success: string } | null>(
+    null,
+  );
   const [dirtyEntryIds, setDirtyEntryIds] = useState<Set<string>>(new Set());
   const dirtyRef = useRef(new Set<string>());
   const [recoveryDraft, setRecoveryDraft] =
@@ -348,6 +363,18 @@ export function TranslationEditorPage() {
     drag.current = null;
   }, [imageRequestKey]);
 
+  useEffect(() => {
+    seen.current.clear();
+  }, [editorScope, editor.data?.editorEpoch, editor.data?.submissionStage]);
+  useEffect(() => {
+    if (imageReady && currentImage) seen.current.add(currentImage.id);
+  }, [
+    imageReady,
+    currentImage,
+    editorScope,
+    editor.data?.editorEpoch,
+    editor.data?.submissionStage,
+  ]);
   const currentEntries = useMemo(
     () => currentImage?.entries ?? [],
     [currentImage],
@@ -360,6 +387,14 @@ export function TranslationEditorPage() {
     recoveryDraft && images === recoveryDraft.images,
   );
   const pageEditor = editor.data as PageEditor | undefined;
+  const pageLabels = useMemo(
+    () => assignmentLabels(pageEditor, user.id),
+    [pageEditor, user.id],
+  );
+  const pendingPageCount = useMemo(
+    () => pendingTranslations(pageEditor, user.id).length,
+    [pageEditor, user.id],
+  );
   const pageEditable =
     !pageEditor?.editableImageIds ||
     Boolean(
@@ -603,16 +638,12 @@ export function TranslationEditorPage() {
       replaceEditorHead(imported);
       replaceImages(imported.images);
       replaceDirty(new Set());
-      setPageIndex(0);
+      seen.current.clear();
+      setPageIndex(firstEditorPage(imported, user.id, ""));
       setShowPagePreview(false);
       setSelectedEntryId(null);
       await deleteTranslationDraft(user.id, workId).catch(() => undefined);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["works"] }),
-        queryClient.invalidateQueries({ queryKey: ["work", workId] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard-works"] }),
-      ]);
+      await invalidateWorkViews(workId, queryClient);
       setLabelPlusPreview(null);
       setLabelPlusFile(null);
       setSavedAt(new Date());
@@ -670,12 +701,7 @@ export function TranslationEditorPage() {
         replaceEditorHead(refreshed.data);
         replaceImages(refreshed.data.images);
       }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["work", workId] }),
-        queryClient.invalidateQueries({ queryKey: ["works"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard-works"] }),
-      ]);
+      await invalidateWorkViews(workId, queryClient);
       setMessage(
         `已生成 ${exported.imageCount} 个章节、${exported.markerCount} 个标记的 LabelPlus 文件。`,
       );
@@ -724,13 +750,7 @@ export function TranslationEditorPage() {
       setShowReviewDialog(false);
       await refreshReviewViews(workId);
       setReviewReason("");
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["work", workId] }),
-        queryClient.invalidateQueries({ queryKey: ["works"] }),
-        queryClient.invalidateQueries({ queryKey: ["reviews"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard-works"] }),
-      ]);
+
       setMessage(
         "内容审核已发起，作品只读挂起；制作与云端保存暂停，本地草稿保留。",
       );
@@ -1679,7 +1699,7 @@ export function TranslationEditorPage() {
       reorderRunning.current ||
       !stageContentReady ||
       !editor.data ||
-      !submissionStage ||
+      (submissionStage !== "translate" && submissionStage !== "proofread") ||
       !canSubmitStage ||
       !online ||
       saveState === "syncing" ||
@@ -1702,18 +1722,16 @@ export function TranslationEditorPage() {
       let pageHeads:
         | { imageId: string; generation: number; draftRevision: number }[]
         | undefined;
-      const before = editorDataRef.current as PageEditor | undefined;
-      const pendingBefore =
-        before?.pageAssignments?.filter(
-          (page) => page.userId === user.id && !page.submittedAt,
-        ) ?? [];
+      // Pin the scope from the button the translator actually clicked, before any sync/refetch.
+      const pendingBefore = pendingTranslations(editor.data, user.id);
       if (
         submissionStage === "translate" &&
         pendingBefore.some((page) => page.draftRevision !== undefined)
       ) {
         const refreshed = await editor.refetch();
         if (!isCurrent()) return;
-        if (!refreshed.data) throw new Error("无法读取提交版本，请重试。");
+        if (refreshed.isError || !refreshed.data)
+          throw new Error("无法读取提交版本，请重试。");
         if (
           dirtyRef.current.size ||
           imagesRef.current.some((image) =>
@@ -1722,22 +1740,23 @@ export function TranslationEditorPage() {
         )
           throw new Error("同步期间内容又有修改，请重新提交；本地输入已保留。");
         const latest = refreshed.data as PageEditor;
-        const pending =
-          latest.pageAssignments?.filter(
-            (page) => page.userId === user.id && !page.submittedAt,
-          ) ?? [];
+        const pending = pendingTranslations(latest, user.id);
+        const previousById = new Map(
+          pendingBefore.map((page) => [page.workImageId, page]),
+        );
+        const localById = new Map(
+          imagesRef.current.map((image) => [image.id, image]),
+        );
+        const cloudById = new Map(
+          latest.images.map((image) => [image.id, image]),
+        );
         const changed =
+          latest.editorEpoch !== editor.data.editorEpoch ||
           pending.length !== pendingBefore.length ||
           pending.some((page) => {
-            const previous = pendingBefore.find(
-              (row) => row.workImageId === page.workImageId,
-            );
-            const local = imagesRef.current.find(
-              (image) => image.id === page.workImageId,
-            );
-            const cloud = latest.images.find(
-              (image) => image.id === page.workImageId,
-            );
+            const previous = previousById.get(page.workImageId);
+            const local = localById.get(page.workImageId);
+            const cloud = cloudById.get(page.workImageId);
             return (
               !previous ||
               previous.generation !== page.generation ||
@@ -1769,28 +1788,51 @@ export function TranslationEditorPage() {
         requestAnimationFrame(() => resolve()),
       );
       if (!isCurrent()) return;
-      const warnings =
-        submissionStage === "translate"
-          ? checkTranslationPunctuation(
-              imagesRef.current.filter(
-                (image) =>
-                  !editor.data?.assignedImageIds.length ||
-                  editor.data.assignedImageIds.includes(image.id),
-              ),
-            )
-          : [];
+      const translation = submissionStage === "translate";
+      const ids = new Set(
+        pendingBefore.length
+          ? pendingBefore.map((p) => p.workImageId)
+          : editor.data.assignedImageIds,
+      );
+      const scope =
+        translation && ids.size
+          ? imagesRef.current.filter((image) => ids.has(image.id))
+          : imagesRef.current;
+      const warnings = translation ? checkTranslationPunctuation(scope) : [];
+      const notes = pageReviewNotes(scope, seen.current);
       if (
-        (submissionStage !== "translate" || warnings.length > 0) &&
+        translation &&
+        currentImage &&
+        ids.size &&
+        !ids.has(currentImage.id)
+      ) {
+        notes.unshift(`当前第 ${pageNumber} 页不在本次提交范围内`);
+      }
+      const caution = notes.length > 0 || warnings.length > 0;
+      if (
+        (!translation || caution) &&
         !(await confirmation.confirm({
-          title: `提交${submissionStage === "translate" ? "翻译" : "校对"}阶段？`,
-          description:
-            submissionStage === "translate"
-              ? "提交本人待提交页，全部必需页交齐后自动进入待校对。"
-              : "提交当前云端完整校对版本，其他校对不必逐人确认完成。",
-          confirmLabel: warnings.length ? "仍然提交" : "确认提交",
-          ...(warnings.length > 0 && {
+          title: translation ? "提交翻译阶段？" : "提交校对阶段？",
+          description: translation
+            ? `提交第 ${pageRanges(scope.map((image) => image.orderIndex + 1))} 页，全部交齐后自动进入待校对。`
+            : "提交当前云端完整校对版本，其他校对不必逐人确认完成。",
+          confirmLabel: translation && caution ? "仍然提交" : "确认提交",
+          ...(caution && {
             cancelLabel: "返回修改",
-            details: <SubmissionPunctuationWarnings results={warnings} />,
+            details: (
+              <>
+                {notes.length > 0 && (
+                  <div className="editor-page-review">
+                    {notes.map((line) => (
+                      <p key={line}>{line}</p>
+                    ))}
+                  </div>
+                )}
+                {warnings.length > 0 && (
+                  <SubmissionPunctuationWarnings results={warnings} />
+                )}
+              </>
+            ),
           }),
         }))
       )
@@ -1822,11 +1864,7 @@ export function TranslationEditorPage() {
       const updatedWork = await unwrap(result);
       queryClient.setQueryData(["work", workId], updatedWork);
       await deleteTranslationDraft(user.id, workId).catch(() => undefined);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["works"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard-works"] }),
-      ]);
+      await invalidateWorkViews(undefined, queryClient);
       const refreshed = await editor.refetch();
       if (refreshed.data) {
         replaceEditorHead(refreshed.data);
@@ -1835,11 +1873,7 @@ export function TranslationEditorPage() {
       replaceDirty(new Set());
       setSavedAt(new Date());
       setSaveState("saved");
-      setMessage(
-        submissionStage === "translate"
-          ? "本人负责页已提交；全部必需页交齐后自动待校对。"
-          : "校对完整云端版本已提交。",
-      );
+      setMessage({ success: submissionResult(updatedWork, submissionStage) });
     } catch (error) {
       if (!isCurrent()) return;
       setSaveState("failed");
@@ -1865,7 +1899,11 @@ export function TranslationEditorPage() {
     if (
       !(await confirmation.confirm({
         title: `取消${stageCopy(cancelableSubmissionStage)}提交？`,
-        description: `已保存内容和不可变版本会保留，作品将回退到${stageCopy(cancelableSubmissionStage)}中。`,
+        description:
+          cancelableSubmissionStage === "translate" &&
+          editor.data?.workflowStatus === "translating"
+            ? "仅撤回你已提交的全部翻译页，保留译文，不影响其他成员的提交。"
+            : `保留已保存的内容和正式版本，作品将回退到${stageCopy(cancelableSubmissionStage)}中。`,
         confirmLabel: "取消提交",
         danger: true,
       }))
@@ -1902,11 +1940,7 @@ export function TranslationEditorPage() {
       const updatedWork = await unwrap(result);
       queryClient.setQueryData(["work", workId], updatedWork);
       await deleteTranslationDraft(user.id, workId).catch(() => undefined);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["works"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard-works"] }),
-      ]);
+      await invalidateWorkViews(undefined, queryClient);
       const refreshed = await editor.refetch();
       if (refreshed.data) {
         replaceEditorHead(refreshed.data);
@@ -1915,9 +1949,9 @@ export function TranslationEditorPage() {
       replaceDirty(new Set());
       setSavedAt(new Date());
       setSaveState("saved");
-      setMessage(
-        `${stageCopy(cancelableSubmissionStage)}提交已取消，可以继续修改。`,
-      );
+      setMessage({
+        success: `${stageCopy(cancelableSubmissionStage)}提交已取消，可以继续修改。`,
+      });
     } catch (error) {
       if (!isCurrent()) return;
       setSaveState("failed");
@@ -2318,6 +2352,7 @@ export function TranslationEditorPage() {
     )
       return;
     const initialEditor = editor.data;
+    setPageIndex(firstEditorPage(initialEditor, user.id, search));
     replaceEditorHead(initialEditor);
     setDraftHydrated(false);
     setRecoveryDraft(null);
@@ -2382,7 +2417,7 @@ export function TranslationEditorPage() {
     return () => {
       cancelled = true;
     };
-  }, [editor.data, editor.isError, editor.isFetching, user.id, workId]);
+  }, [editor.data, editor.isError, editor.isFetching, user.id, workId, search]);
 
   useEffect(() => {
     if (
@@ -2530,6 +2565,7 @@ export function TranslationEditorPage() {
           workId={workId}
           images={images}
           currentIndex={pageIndex}
+          labels={pageLabels}
           onClose={() => setShowPagePreview(false)}
           onNavigate={goToPage}
         />
@@ -2689,9 +2725,13 @@ export function TranslationEditorPage() {
         </div>
       )}
       <header className="translation-editor-header">
-        <Link className="translation-editor-back" to={`/works/${workId}`}>
+        <Link
+          aria-label="返回作品"
+          className="translation-editor-back"
+          to={`/works/${workId}`}
+        >
           <ArrowLeft size={17} />
-          返回作品
+          <span>返回作品</span>
         </Link>
         <div className="translation-editor-title">
           <strong>
@@ -2700,10 +2740,12 @@ export function TranslationEditorPage() {
           </strong>
           <span>
             {images.length ? `第 ${pageNumber} / ${images.length} 页` : "0 页"}{" "}
-            · 正式版本 {editor.data.latestVersion?.versionNumber ?? 0}
-            {editor.data.collaborationMode === "multi" &&
-              editor.data.submissionStage !== "proofread" &&
-              ` · 我的分工 ${editor.data.assignedImageIds.length} 页`}
+            <span className="translation-version-info">
+              · 正式版本 {editor.data.latestVersion?.versionNumber ?? 0}
+              {editor.data.collaborationMode === "multi" &&
+                editor.data.submissionStage !== "proofread" &&
+                ` · 我的分工 ${editor.data.assignedImageIds.length} 页`}
+            </span>
           </span>
         </div>
         {activeParticipants.length > 0 && (
@@ -2730,6 +2772,11 @@ export function TranslationEditorPage() {
           <Button
             size="sm"
             variant="secondary"
+            className={
+              !hasUnsaved && online && saveState === "saved"
+                ? "translation-save-confirmed"
+                : undefined
+            }
             leadingIcon={<Save size={15} />}
             disabled={!hasUnsaved || !online || saveState === "syncing"}
             onClick={() => void syncAll()}
@@ -2790,7 +2837,7 @@ export function TranslationEditorPage() {
                   replaceEditorHead(refreshed.data);
                   replaceImages(refreshed.data.images);
                 }
-                setMessage("已跳过校对，作品进入待嵌字。");
+                setMessage({ success: "已跳过校对，作品进入待嵌字。" });
               }}
             />
           )}
@@ -2827,7 +2874,12 @@ export function TranslationEditorPage() {
               }
               onClick={() => void submitCurrentStage()}
             >
-              提交{submissionStage === "translate" ? "翻译" : "校对"}
+              {submissionStage === "translate"
+                ? editor.data.collaborationMode === "multi" &&
+                  pendingPageCount > 0
+                  ? `提交我的 ${pendingPageCount} 页`
+                  : "提交翻译"
+                : "提交校对"}
             </Button>
           </>
         )}
@@ -2859,17 +2911,6 @@ export function TranslationEditorPage() {
           ))}
         </div>
         <div className="translation-file-actions">
-          <Button
-            size="sm"
-            variant="secondary"
-            className="translation-file-button"
-            leadingIcon={<Keyboard size={15} />}
-            aria-label="快捷键"
-            title="快捷键"
-            onClick={() => setShowShortcutSettings(true)}
-          >
-            快捷键
-          </Button>
           <input
             ref={labelPlusInputRef}
             type="file"
@@ -2881,52 +2922,65 @@ export function TranslationEditorPage() {
               if (file) void previewLabelPlus(file);
             }}
           />
-          {editor.data.editStages.length > 0 &&
-            (editor.data.collaborationMode === "single" ||
-              editor.data.editStages.includes("proofread") ||
-              (editor.data.images.length > 0 &&
-                editor.data.editableImageIds?.length ===
-                  editor.data.images.length)) && (
-              <Button
-                size="sm"
-                variant="secondary"
-                className="translation-file-button"
-                leadingIcon={<Upload size={15} />}
-                aria-label="导入 LabelPlus"
-                loading={labelPlusOperation === "preview"}
-                disabled={
-                  !writable ||
-                  hasUnsaved ||
-                  reorderPending ||
-                  editor.data.reviewStatus !== "normal"
-                }
-                title={
-                  editor.data.reviewStatus !== "normal"
-                    ? "审核事项解决前不能导入正式版本"
-                    : hasUnsaved
-                      ? "请先同步当前本地修改"
-                      : "导入 LabelPlus"
-                }
-                onClick={() => labelPlusInputRef.current?.click()}
-              >
-                导入 LabelPlus
-              </Button>
-            )}
-          {editor.data.canExportLabelPlus && (
+          <EditorFileActions>
             <Button
               size="sm"
               variant="secondary"
               className="translation-file-button"
-              leadingIcon={<Download size={15} />}
-              aria-label="导出 LabelPlus"
-              loading={labelPlusOperation === "export"}
-              disabled={hasUnsaved || reorderPending}
-              title={hasUnsaved ? "请先同步当前本地修改" : "导出 LabelPlus"}
-              onClick={() => void exportLabelPlus()}
+              leadingIcon={<Keyboard size={15} />}
+              aria-label="快捷键"
+              title="快捷键"
+              onClick={() => setShowShortcutSettings(true)}
             >
-              导出 LabelPlus
+              快捷键
             </Button>
-          )}
+            {editor.data.editStages.length > 0 &&
+              (editor.data.collaborationMode === "single" ||
+                editor.data.editStages.includes("proofread") ||
+                (editor.data.images.length > 0 &&
+                  editor.data.editableImageIds?.length ===
+                    editor.data.images.length)) && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="translation-file-button"
+                  leadingIcon={<Upload size={15} />}
+                  aria-label="导入 LabelPlus"
+                  loading={labelPlusOperation === "preview"}
+                  disabled={
+                    !writable ||
+                    hasUnsaved ||
+                    reorderPending ||
+                    editor.data.reviewStatus !== "normal"
+                  }
+                  title={
+                    editor.data.reviewStatus !== "normal"
+                      ? "审核事项解决前不能导入正式版本"
+                      : hasUnsaved
+                        ? "请先同步当前本地修改"
+                        : "导入 LabelPlus"
+                  }
+                  onClick={() => labelPlusInputRef.current?.click()}
+                >
+                  导入 LabelPlus
+                </Button>
+              )}
+            {editor.data.canExportLabelPlus && (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="translation-file-button"
+                leadingIcon={<Download size={15} />}
+                aria-label="导出 LabelPlus"
+                loading={labelPlusOperation === "export"}
+                disabled={hasUnsaved || reorderPending}
+                title={hasUnsaved ? "请先同步当前本地修改" : "导出 LabelPlus"}
+                onClick={() => void exportLabelPlus()}
+              >
+                导出 LabelPlus
+              </Button>
+            )}
+          </EditorFileActions>
           <EditorReferenceTools
             key={referenceScope}
             insert={symbolInsertion.insert}
@@ -3002,8 +3056,12 @@ export function TranslationEditorPage() {
           </section>
         )}
         {message && (
-          <div className={`translation-editor-message is-${saveState}`}>
-            <span>{message}</span>
+          <div
+            className={`translation-editor-message is-${typeof message === "string" ? saveState : "success"}${!recoveryDraft && !stageRefreshing ? " is-compact" : ""}`}
+          >
+            <span role={typeof message === "string" ? undefined : "status"}>
+              {typeof message === "string" ? message : message.success}
+            </span>
             {recoveryDraft && (
               <div>
                 {showingLocalRecovery && (
@@ -3215,11 +3273,16 @@ export function TranslationEditorPage() {
                   ? "请先处理本地与云端内容，再继续编辑。"
                   : editor.data.reviewStatus !== "normal"
                     ? reviewStatusCopy[editor.data.reviewStatus]
-                    : cancelableSubmissionStage
-                      ? "已提交，取消本人提交后可修改。"
-                      : pageEditor?.editableImageIds
-                        ? "此页不在本人当前可编辑范围。"
-                        : "请先认领职责。"}
+                    : (pageReadOnlyReason(
+                        editor.data,
+                        user.id,
+                        currentImage?.id,
+                      ) ??
+                      (cancelableSubmissionStage
+                        ? "已提交，取消本人提交后可修改。"
+                        : pageEditor?.editableImageIds
+                          ? "此页不在本人当前可编辑范围。"
+                          : "请先认领职责。"))}
               </p>
             </div>
           )}

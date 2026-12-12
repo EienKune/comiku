@@ -1,3 +1,4 @@
+import { boundedTypesetStorage } from "../src/typesetting/typeset-multipart.js";
 import "reflect-metadata";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -66,4 +67,21 @@ test("local signed ingress allows larger typeset ZIPs while bounding purpose and
     ),
     PayloadTooLargeException,
   );
+});
+
+test("multipart storage stops buffering at the shared byte ceiling for both fixed-length and chunked requests", async () => {
+  const storage = boundedTypesetStorage(6);
+  const request = {};
+  function send(req: object, parts: string[]) {
+    return new Promise((resolve, reject) => {
+      storage._handleFile(
+        req,
+        { stream: Readable.from(parts.map((s) => Buffer.from(s))) },
+        (err, result) => (err ? reject(err) : resolve(result?.size)),
+      );
+    });
+  }
+  assert.equal(await send(request, ["ab", "cd"]), 4);
+  await assert.rejects(send(request, ["e", "fg"]), PayloadTooLargeException);
+  assert.equal(await send({}, ["abcdef"]), 6);
 });

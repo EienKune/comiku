@@ -1,8 +1,11 @@
+import { selectChoices } from "../../components/select-options";
+import { TypesetImage as Image } from "./TypesetImage";
 import { TypesetComparePane, TypesetZoom } from "./TypesetCompareControls";
 import { workImageKey } from "./use-work-image-url";
 import { FilePickerButton } from "../../components/ImagePicker";
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { pageRanges } from "../../lib/page-ranges";
 import { Button, SelectControl, Surface } from "../../components/ui";
 import { collaborationRequest } from "./collaboration-request";
 import { refreshTypesetWork } from "./typeset-batch-api";
@@ -51,48 +54,26 @@ type Mapping = {
   ignored?: boolean;
 };
 
-function Image({
-  path,
-  alt,
-  revision,
-  sourceKey,
+function AssignmentPages({
+  label,
+  pages,
 }: {
-  path: string;
-  alt: string;
-  revision?: number;
-  sourceKey?: readonly unknown[];
+  label: string;
+  pages: State["pages"];
 }) {
-  const placeholder = useRef<HTMLSpanElement>(null);
-  const image = useRef<HTMLImageElement>(null);
-  const [visible, setVisible] = useState(
-    typeof IntersectionObserver === "undefined",
-  );
-  useEffect(() => {
-    const element = image.current ?? placeholder.current;
-    if (visible || !element) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setVisible(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "160px" },
+  const ranges = pageRanges(pages.map((p) => p.orderIndex + 1));
+  if (ranges.length > 48)
+    return (
+      <details className="typeset-page-ranges">
+        <summary>
+          {label} {pages.length} 页
+        </summary>
+        <div>{ranges}</div>
+      </details>
     );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [visible]);
-  const query = useQuery({
-    enabled: visible,
-    queryKey: sourceKey ?? ["typeset-collaboration-image", path, revision],
-    queryFn: () => collaborationRequest<{ url: string }>(path),
-    staleTime: 120000,
-  });
-  return query.data ? (
-    <img ref={image} src={query.data.url} alt={alt} loading="lazy" />
-  ) : (
-    <span ref={placeholder}>
-      {query.isError ? "图片加载失败" : "加载图片…"}
+  return (
+    <span>
+      {label}：{label === "本人认领" ? `第 ${ranges} 页` : ranges || "无"}
     </span>
   );
 }
@@ -102,14 +83,13 @@ export function TypesetCollaborationPanel({
   actorId,
   workRevision,
   canEdit = true,
-  onChanged,
 }: {
   workId: string;
   actorId: string;
   workRevision: number;
   canEdit?: boolean;
-  onChanged?: () => void | Promise<void>;
 }) {
+  const cache = useQueryClient();
   const base = `/api/works/${workId}/typeset/collaboration`;
   const query = useQuery({
     queryKey: ["typeset-collaboration", workId, workRevision],
@@ -155,9 +135,30 @@ export function TypesetCollaborationPanel({
   const ownDrafts = state.drafts.filter(
     (d) => d.participantId === participant?.id,
   );
+  const byPage = new Map(state.drafts.map((d) => [d.workImageId, d]));
+  const pageChoices = preview
+    ? selectChoices([
+        { value: "", label: "请选择本人原稿页" },
+        { value: "ignore", label: "忽略（他人页或本次不保存）" },
+        ...mine.map((p) => ({
+          value: p.id,
+          label: `第 ${p.orderIndex + 1} 页${byPage.has(p.id) ? "（替换）" : "（新增）"}`,
+        })),
+        { value: "start", label: "新增补充图 · 开头" },
+        { value: "end", label: "新增补充图 · 末尾" },
+      ])
+    : undefined;
   const missing = mine.filter(
-    (p) => !state.drafts.some((d) => d.workImageId === p.id),
+    (p) => byPage.get(p.id)?.participantId !== participant?.id,
   );
+  const missingCount = state.pages.filter((p) => !byPage.has(p.id)).length;
+  const unassignedCount = state.pages.filter(
+    (p) => !p.assignment?.participantId,
+  ).length;
+  const submitted =
+    ownDrafts.length > 0 &&
+    !missing.length &&
+    ownDrafts.every((d) => d.submittedRevision === d.revision);
   const editable =
     canEdit &&
     !!participant &&
@@ -180,11 +181,7 @@ export function TypesetCollaborationPanel({
       setBusy(false);
     }
   };
-  const changed = async () => {
-    await query.refetch();
-    await refreshTypesetWork(workId);
-    await onChanged?.();
-  };
+  const changed = () => refreshTypesetWork(workId, cache);
   const json = (data: object) => ({
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -205,6 +202,9 @@ export function TypesetCollaborationPanel({
         }),
       );
       await changed();
+      setMessage(
+        cancel ? "已撤回本人的成图提交，草稿已保留" : "本人的成图已提交",
+      );
     });
   const loadPreview = (files: File[], replace?: Draft) => {
     if (!files.length || busy) return;
@@ -298,17 +298,19 @@ export function TypesetCollaborationPanel({
     >
       <div className="typeset-collaboration-actions">
         <h2>当前成图</h2>
-        {!!mine.length && (
-          <span>
-            本人认领：第 {mine.map((p) => p.orderIndex + 1).join("、")} 页
-          </span>
-        )}
         <span>
-          本人缺页：
-          {missing.length
-            ? missing.map((p) => p.orderIndex + 1).join("、")
-            : "无"}
+          全作缺图 {missingCount} 页 · 未分配 {unassignedCount} 页
         </span>
+        {!!mine.length && (
+          <>
+            <AssignmentPages label="本人认领" pages={mine} />
+            {missing.length === mine.length ? (
+              <span>全部待上传</span>
+            ) : (
+              <AssignmentPages label="本人缺页" pages={missing} />
+            )}
+          </>
+        )}
       </div>
       {!state.handoffReady && editable && (
         <p className="workspace-notice">
@@ -331,11 +333,12 @@ export function TypesetCollaborationPanel({
               !state.handoffReady ||
               !!preview ||
               !!missing.length ||
+              submitted ||
               !ownDrafts.length
             }
             onClick={() => submit(false)}
           >
-            提交本人全部成图
+            {submitted ? "本人已交齐" : "提交本人全部成图"}
           </Button>
           {ownDrafts.some((d) => d.submittedRevision === d.revision) && (
             <Button
@@ -414,20 +417,8 @@ export function TypesetCollaborationPanel({
                         ),
                       );
                     }}
-                  >
-                    <option value="">请选择本人原稿页</option>
-                    <option value="ignore">忽略（他人页或本次不保存）</option>
-                    {mine.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        第 {p.orderIndex + 1} 页
-                        {state.drafts.some((d) => d.workImageId === p.id)
-                          ? "（替换）"
-                          : "（新增）"}
-                      </option>
-                    ))}
-                    <option value="start">新增补充图 · 开头</option>
-                    <option value="end">新增补充图 · 末尾</option>
-                  </SelectControl>
+                    choices={pageChoices}
+                  />
                   {mapping.ignored && <span>该文件将被忽略，不覆盖他人页</span>}
                 </article>
               );
@@ -465,7 +456,7 @@ export function TypesetCollaborationPanel({
       )}
       <div className="typeset-collaboration-grid">
         {state.pages.map((page) => {
-          const draft = state.drafts.find((d) => d.workImageId === page.id);
+          const draft = byPage.get(page.id);
           const owner = state.participants.find(
             (p) => p.id === page.assignment?.participantId,
           );
@@ -480,21 +471,16 @@ export function TypesetCollaborationPanel({
               }
             >
               {draft ? (
-                <button
-                  aria-label={`第 ${page.orderIndex + 1} 页成图`}
-                  className="typeset-collaboration-thumb"
-                  onClick={() => {
+                <Image
+                  onOpen={() => {
                     setView(draft.id);
                     setComparePage(page.id);
                     setZoom(1);
                   }}
-                >
-                  <Image
-                    revision={draft.revision}
-                    path={`${base}/drafts/${draft.id}/url?variant=thumbnail`}
-                    alt={`第 ${page.orderIndex + 1} 页成图`}
-                  />
-                </button>
+                  revision={draft.revision}
+                  path={`${base}/drafts/${draft.id}/url?variant=thumbnail`}
+                  alt={`第 ${page.orderIndex + 1} 页成图`}
+                />
               ) : (
                 <div className="typeset-collaboration-empty">
                   第 {page.orderIndex + 1} 页
@@ -518,21 +504,16 @@ export function TypesetCollaborationPanel({
           .filter((d) => !d.workImageId)
           .map((d) => (
             <article key={d.id}>
-              <button
-                aria-label={d.sourceName}
-                className="typeset-collaboration-thumb"
-                onClick={() => {
+              <Image
+                onOpen={() => {
                   setView(d.id);
                   setComparePage("");
                   setZoom(1);
                 }}
-              >
-                <Image
-                  revision={d.revision}
-                  path={`${base}/drafts/${d.id}/url?variant=thumbnail`}
-                  alt={d.sourceName}
-                />
-              </button>
+                revision={d.revision}
+                path={`${base}/drafts/${d.id}/url?variant=thumbnail`}
+                alt={d.sourceName}
+              />
               <span>
                 {d.position === "start" ? "开头" : "末尾"}补充图 ·{" "}
                 {

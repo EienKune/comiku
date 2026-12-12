@@ -18,7 +18,6 @@ export function TypesetCurrentImageTools({
   images,
   revision,
   canReplace,
-  onChanged,
 }: {
   workId: string;
   versionId: string;
@@ -27,7 +26,6 @@ export function TypesetCurrentImageTools({
   images: { id: string; orderIndex: number }[];
   revision: number;
   canReplace: boolean;
-  onChanged?: () => void | Promise<void>;
 }) {
   const [sourceId, setSourceId] = useState(workImageId ?? "");
   const [file, setFile] = useState<File | null>(null);
@@ -127,7 +125,6 @@ export function TypesetCurrentImageTools({
       );
       setFile(null);
       await refreshTypesetWork(workId);
-      await onChanged?.();
       setMessage("成图已更新，请重新查看或下载");
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "替换失败");
@@ -176,7 +173,6 @@ export function TypesetCurrentImageTools({
       }
       setSupplementFile(null);
       await refreshTypesetWork(workId);
-      await onChanged?.();
       setMessage("成图已更新，请重新查看或下载");
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "修订失败");

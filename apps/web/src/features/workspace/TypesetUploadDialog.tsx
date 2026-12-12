@@ -1,3 +1,5 @@
+import { selectChoices } from "../../components/select-options";
+import { MAX_TYPESET_IMAGES } from "./typeset-limits";
 import {
   extractTypesetSession,
   matchTypesetSessionFiles,
@@ -760,8 +762,8 @@ export function TypesetUploadDialog({
           </Button>
         </header>
         <p>
-          支持 PNG / JPEG / WebP 和 ZIP；每部作品 1–100 张、25 MiB/图、250
-          MiB/版。ZIP 最多两层目录，不展开嵌套包。当前整批上限{" "}
+          支持 PNG / JPEG / WebP 和 ZIP；每部作品 1–{MAX_TYPESET_IMAGES} 张、25
+          MiB/图、250 MiB/版。ZIP 最多两层目录，不展开嵌套包。当前整批上限{" "}
           {session ? Math.round(session.maxTotalBytes / 1024 / 1024) : 512}{" "}
           MiB、{session?.maxWorks ?? 20} 部作品。
         </p>
@@ -868,6 +870,15 @@ export function TypesetUploadDialog({
           const participantId = state?.participants?.find(
             (p) => p.userId === user.id,
           )?.id;
+          const pageChoices = isMulti
+            ? selectChoices([
+                { value: "", label: "请选择原稿页" },
+                ...state.pages.map((page) => ({
+                  value: page.id,
+                  label: `第 ${page.orderIndex + 1} 页${page.assignment?.participantId === participantId && !!participantId ? " · 本人" : " · 将忽略"}`,
+                })),
+              ])
+            : undefined;
           const ownPages =
             state?.pages?.filter(
               (page) =>
@@ -1013,18 +1024,8 @@ export function TypesetUploadDialog({
                             ),
                           )
                         }
-                      >
-                        <option value="">请选择原稿页</option>
-                        {state.pages.map((page) => (
-                          <option key={page.id} value={page.id}>
-                            第 {page.orderIndex + 1} 页
-                            {page.assignment?.participantId === participantId &&
-                            !!participantId
-                              ? " · 本人"
-                              : " · 将忽略"}
-                          </option>
-                        ))}
-                      </SelectField>
+                        choices={pageChoices}
+                      />
                     )}
                     <div className="workspace-dialog-actions">
                       <Button

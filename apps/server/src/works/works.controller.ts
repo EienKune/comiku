@@ -40,6 +40,8 @@ import {
   WorkClaimBatchResultDto,
   WorkMutationDto,
   WorkPageDto,
+  WorkOverviewDto,
+  WorkOverviewQueryDto,
   WorkQueryDto,
   WorkAlbumQueryDto,
   WorkAlbumPageDto,
@@ -63,6 +65,18 @@ export class WorksController {
     @Query(bodyValidation(WorkQueryDto)) query: WorkQueryDto,
   ) {
     return this.works.list(request.actor.userId, query);
+  }
+
+  @Get("overview")
+  @Access({ permission: "works:read" })
+  @ApiOperation({ operationId: "getWorkOverview" })
+  @ApiQuery({ type: WorkOverviewQueryDto })
+  @ApiOkResponse({ type: WorkOverviewDto })
+  overview(
+    @Req() request: AuthRequest,
+    @Query(bodyValidation(WorkOverviewQueryDto)) query: WorkOverviewQueryDto,
+  ) {
+    return this.works.overview(request.actor.userId, query);
   }
 
   @Get("album")

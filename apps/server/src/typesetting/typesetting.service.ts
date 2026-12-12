@@ -1,3 +1,4 @@
+import { mapStorageBatches } from "../files/map-storage-batches.js";
 import { createHash } from "node:crypto";
 import { formalMaterialDocument } from "./formal-materials.js";
 import {
@@ -677,14 +678,16 @@ export class TypesettingService {
         uploadedById: actorId,
         automaticallySorted: false,
         images: {
-          create: images.map((image, orderIndex) => ({
-            fileObjectId: image.fileObjectId,
-            sourceName: image.sourceName,
-            width: image.width,
-            height: image.height,
-            orderIndex,
-            workImageId: null,
-          })),
+          createMany: {
+            data: images.map((image, orderIndex) => ({
+              fileObjectId: image.fileObjectId,
+              sourceName: image.sourceName,
+              width: image.width,
+              height: image.height,
+              orderIndex,
+              workImageId: null,
+            })),
+          },
         },
       },
     });
@@ -790,6 +793,7 @@ export class TypesettingService {
     }
 
     const storedFiles: Awaited<ReturnType<FileObjectsService["store"]>>[] = [];
+    let linked = false;
     try {
       for (const image of prepared.images) {
         storedFiles.push(
@@ -803,42 +807,29 @@ export class TypesettingService {
           }),
         );
       }
-      let linked = false;
-      try {
-        linked = await this.db.$transaction(async (tx) => {
-          return this.writeSingleVersionTx(
-            tx,
-            actorId,
-            workId,
-            input,
-            prepared.automaticallySorted,
-            async () =>
-              prepared.images.map((image, index) => ({
-                fileObjectId: storedFiles[index].id,
-                sourceName: image.sourceName,
-                width: image.width,
-                height: image.height,
-                workImageId: sourceImageIds[image.uploadIndex],
-              })),
-            uploadSessionId,
-          );
-        });
-      } finally {
-        if (!linked) {
-          await Promise.all(
-            storedFiles.map((file) =>
-              this.files.purgeUnreferenced(file.id).catch(() => undefined),
-            ),
-          );
-        }
-      }
-    } catch (error) {
-      await Promise.all(
-        storedFiles.map((file) =>
+      linked = await this.db.$transaction(async (tx) => {
+        return this.writeSingleVersionTx(
+          tx,
+          actorId,
+          workId,
+          input,
+          prepared.automaticallySorted,
+          async () =>
+            prepared.images.map((image, index) => ({
+              fileObjectId: storedFiles[index].id,
+              sourceName: image.sourceName,
+              width: image.width,
+              height: image.height,
+              workImageId: sourceImageIds[image.uploadIndex],
+            })),
+          uploadSessionId,
+        );
+      });
+    } finally {
+      if (!linked)
+        await mapStorageBatches(storedFiles, (file) =>
           this.files.purgeUnreferenced(file.id).catch(() => undefined),
-        ),
-      );
-      throw error;
+        );
     }
     return this.listVersions(workId);
   }
@@ -1024,11 +1015,13 @@ export class TypesettingService {
         idempotencyKey: input.idempotencyKey,
         uploadedById: actorId,
         images: {
-          create: images.map((image, orderIndex) => ({
-            ...image,
-            orderIndex,
-            sourceName: image.sourceName.slice(0, 255),
-          })),
+          createMany: {
+            data: images.map((image, orderIndex) => ({
+              ...image,
+              orderIndex,
+              sourceName: image.sourceName.slice(0, 255),
+            })),
+          },
         },
       },
     });
@@ -1416,18 +1409,20 @@ export class TypesettingService {
           reviewedTranslationVersionId: original.reviewedTranslationVersionId,
           textReviewedAt: original.textReviewedAt,
           images: {
-            create: original.images.map((i) => ({
-              orderIndex: i.orderIndex,
-              workImageId: i.workImageId,
-              supplementId: i.supplementId,
-              supplementPosition: i.supplementPosition,
-              fileObjectId:
-                i.id === imageId ? replacement.fileObjectId : i.fileObjectId,
-              sourceName:
-                i.id === imageId ? replacement.sourceName : i.sourceName,
-              width: i.id === imageId ? replacement.width : i.width,
-              height: i.id === imageId ? replacement.height : i.height,
-            })),
+            createMany: {
+              data: original.images.map((i) => ({
+                orderIndex: i.orderIndex,
+                workImageId: i.workImageId,
+                supplementId: i.supplementId,
+                supplementPosition: i.supplementPosition,
+                fileObjectId:
+                  i.id === imageId ? replacement.fileObjectId : i.fileObjectId,
+                sourceName:
+                  i.id === imageId ? replacement.sourceName : i.sourceName,
+                width: i.id === imageId ? replacement.width : i.width,
+                height: i.id === imageId ? replacement.height : i.height,
+              })),
+            },
           },
         },
       });
