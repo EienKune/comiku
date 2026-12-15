@@ -61,3 +61,89 @@ export function pageSubmissionCurrent(page: {
     page.submittedRevision === page.draftRevision,
   );
 }
+
+type DraftPage = {
+  workImageId: string;
+  generation: number;
+  draftRevision: number;
+};
+type DraftHead = { imageId: string; generation: number; draftRevision: number };
+
+/** A confirmation covers exactly these pages, including both ownership and content. */
+export function changedDraftPages(pages: DraftPage[], heads: DraftHead[] = []) {
+  const byId = new Map(heads.map((head) => [head.imageId, head]));
+  if (byId.size !== heads.length || heads.length !== pages.length)
+    return pages.map((p) => p.workImageId);
+  return pages
+    .filter((page) => {
+      const head = byId.get(page.workImageId);
+      return (
+        !head ||
+        head.generation !== page.generation ||
+        head.draftRevision !== page.draftRevision
+      );
+    })
+    .map((page) => page.workImageId);
+}
+
+/** Proofreading is shared. Text edits increment entry revisions without changing the work revision. */
+export async function proofreadDraftStamp(
+  tx: Prisma.TransactionClient,
+  workId: string,
+) {
+  const [row] = await tx.$queryRaw<{ stamp: string }[]>`
+    SELECT md5(coalesce(string_agg(concat_ws(':', i.id, i.translation_revision, e.id, e.revision), ',' ORDER BY i.id, e.id), '')) AS stamp
+    FROM work_images i LEFT JOIN translation_entries e ON e.work_image_id = i.id
+    WHERE i.work_id = ${workId}::uuid`;
+  return row.stamp;
+}
+
+/** Restore the last effective submission when an unfinished page or supplement is removed. */
+export async function restoreRemainingSubmission(
+  tx: Prisma.TransactionClient,
+  workId: string,
+  participantId: string,
+  stage: WorkStage,
+) {
+  const pages = await tx.workPageAssignment.findMany({
+    where: { workId, stage, participantId },
+  });
+  if (!pages.length) {
+    await tx.workStageParticipant.update({
+      where: { id: participantId },
+      data: { leftAt: new Date() },
+    });
+    return;
+  }
+  let complete = pages.every(pageSubmissionCurrent);
+  if (complete && stage === "typeset") {
+    const drafts = await tx.workTypesetDraft.findMany({
+      where: { workId, participantId },
+      select: {
+        workImageId: true,
+        assignmentGeneration: true,
+        revision: true,
+        submittedRevision: true,
+        fileObject: { select: { lifecycleStatus: true, deletedAt: true } },
+      },
+    });
+    const owners = new Map(pages.map((p) => [p.workImageId, p.generation]));
+    complete =
+      drafts.filter((d) => d.workImageId).length === pages.length &&
+      drafts.every(
+        (d) =>
+          d.submittedRevision === d.revision &&
+          d.fileObject.lifecycleStatus === "active" &&
+          !d.fileObject.deletedAt &&
+          (!d.workImageId ||
+            owners.get(d.workImageId) === d.assignmentGeneration),
+      );
+  }
+  const submittedAt = complete
+    ? new Date(Math.max(...pages.map((page) => page.submittedAt!.getTime())))
+    : null;
+  await tx.workStageParticipant.update({
+    where: { id: participantId },
+    data: { submittedAt },
+  });
+}

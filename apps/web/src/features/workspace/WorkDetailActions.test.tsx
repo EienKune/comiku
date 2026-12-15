@@ -110,18 +110,36 @@ function fixture(
         contributionCurrent: false,
       }),
     ),
+    proofreadDraftStamp:
+      stage === "proofread" ? "confirmed-proofread-round" : undefined,
+    pageAssignments:
+      stage === "proofread"
+        ? []
+        : (mode === "single" ? ["self"] : ["self", "other"]).map(
+            (userId, i) => ({
+              id: "assignment-" + i,
+              workImageId: i === 0 ? "one" : "two",
+              stage,
+              userId,
+              participantId: userId + "-participant",
+              generation: i + 2,
+              draftRevision: i + 5,
+              submittedAt: null,
+              isSubmitted: false,
+            }),
+          ),
     events: [],
     openReviewCaseId: null,
   } as unknown as Work;
 }
-async function show(work: Work, actor = user) {
+async function show(work: Work, actor = user, hash = "") {
   vi.spyOn(client, "GET").mockResolvedValue({
     data: work,
     response: new Response(null, { status: 200 }),
   } as never);
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/works/work"]}>
+      <MemoryRouter initialEntries={["/works/work" + hash]}>
         <Routes>
           <Route element={<Outlet context={actor} />}>
             <Route path="/works/:id" element={<WorkDetailPage />} />
@@ -217,6 +235,11 @@ test.each(["translate", "typeset"] as const)(
             expectedRevision: 3,
             confirmClearDraft: true,
             impactImageIds: ["one"],
+            ...(stage === "translate" && {
+              impactTranslationHeads: [
+                { imageId: "one", generation: 2, draftRevision: 5 },
+              ],
+            }),
             impactSupplementIds: stage === "typeset" ? ["supplement"] : [],
           }),
         }),
@@ -248,19 +271,20 @@ test.each([
   ["translating", "进入翻译工作区"],
   ["pending_proofread", "进入校对工作区"],
   ["proofreading", "进入校对工作区"],
-  ["pending_typeset", "进入翻译工作区"],
-  ["pending_publish", "进入翻译工作区"],
-  ["published", "进入翻译工作区"],
-  ["archived", "进入翻译工作区"],
+  ["pending_typeset", "嵌字交接与成图", "#typeset-output"],
+  ["pending_publish", "查看成图", "#typeset-output"],
+  ["published", "查看历史", "#work-events"],
+  ["archived", "查看历史", "#work-events"],
 ] as const)(
-  "keeps one editor link in the current-work heading for a read-only %s viewer",
-  async (workflowStatus, label) => {
+  "routes the heading to the current stage and keeps text accessible for a read-only %s viewer",
+  async (workflowStatus, label, target?) => {
     await show(
       { ...fixture(), workflowStatus, participants: [] },
       { ...user, roles: [], permissions: ["works:read"] },
     );
     const link = screen.getByRole("link", { name: label });
-    expect(link.getAttribute("href")).toBe("/works/work/editor");
+    expect(link.getAttribute("href")).toBe(target ?? "/works/work/editor");
+    if (target) expect(document.querySelector(target)).toBeTruthy();
     expect(link.closest(".workspace-panel-heading")?.textContent).toContain(
       "当前工作",
     );
@@ -398,6 +422,9 @@ test("admin manages every member including self with explicit release confirmati
           participantId: "other-participant",
           imageIds: [],
           impactImageIds: ["two"],
+          impactTranslationHeads: [
+            { imageId: "two", generation: 3, draftRevision: 6 },
+          ],
           confirmClearDraft: true,
         }),
       }),
@@ -408,6 +435,7 @@ test("admin manages every member including self with explicit release confirmati
 test("admin can inspect submitted members without exposing release controls", async () => {
   const work = fixture();
   work.participants[1].submittedAt = "2026-11-20T01:00:00Z";
+  work.pageAssignments[1].submittedAt = work.participants[1].submittedAt;
   await show(work, {
     ...user,
     permissions: [...user.permissions, "works:admin"],
@@ -485,3 +513,64 @@ test("lets a member manage previously claimed typesetting pages during translati
   ).toBeTruthy();
   expect(within(dialog).getByRole("button", { name: "取消接取" })).toBeTruthy();
 });
+
+test("leads operators to publishing, and distinguishes partial hand-ins from stage advancement", async () => {
+  const event: Work["events"][number] = {
+    id: "event1",
+    actorId: "self",
+    fromReviewStatus: "normal",
+    toReviewStatus: "normal",
+    action: "stage_submitted",
+    actorName: "甲",
+    fromWorkflowStatus: "translating",
+    toWorkflowStatus: "translating",
+    detail: { stage: "translate", imageIds: ["two"] },
+    createdAt: "2026-12-12T00:00:00Z",
+  };
+  await show(
+    {
+      ...fixture(),
+      workflowStatus: "pending_publish",
+      events: [
+        {
+          ...event,
+          id: "event2",
+          toWorkflowStatus: "pending_proofread",
+          detail: { stage: "translate", imageIds: ["one"] },
+        },
+        event,
+      ],
+    },
+    { ...user, roles: ["operator"] },
+  );
+  expect(
+    screen.getByRole("link", { name: "整理发布" }).getAttribute("href"),
+  ).toBe("#publishing");
+  expect(document.getElementById("publishing")).toBeTruthy();
+  expect(screen.getByText("提交翻译 · 第 2 页 · 全作未交齐")).toBeTruthy();
+  expect(screen.getByText("提交翻译 · 第 1 页 · 进入待校对")).toBeTruthy();
+});
+
+test.each(["", "#work-events"])(
+  "opens detail from a scrolled list without hiding the title or overriding the target %s",
+  async (hash) => {
+    const previous = Object.getOwnPropertyDescriptor(
+      document,
+      "scrollingElement",
+    );
+    const scroller = document.createElement("div");
+    scroller.scrollTop = 220;
+    Object.defineProperty(document, "scrollingElement", {
+      configurable: true,
+      value: scroller,
+    });
+    try {
+      await show(fixture(), user, hash);
+      expect(scroller.scrollTop).toBe(hash ? 220 : 0);
+    } finally {
+      if (previous)
+        Object.defineProperty(document, "scrollingElement", previous);
+      else Reflect.deleteProperty(document, "scrollingElement");
+    }
+  },
+);

@@ -1,5 +1,6 @@
 import "reflect-metadata";
 import type { INestApplication } from "@nestjs/common";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { NestFactory } from "@nestjs/core";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { AppModule } from "./app.module.js";
@@ -56,10 +57,13 @@ export function createOpenApiDocument(app: INestApplication) {
 }
 
 export async function createApplication(environment: Environment) {
-  const app = await NestFactory.create(AppModule.forRoot(environment), {
-    abortOnError: false,
-    logger: environment.nodeEnv === "test" ? false : undefined,
-  });
+  const app = await NestFactory.create<NestExpressApplication>(
+    AppModule.forRoot(environment),
+    {
+      abortOnError: false,
+      logger: environment.nodeEnv === "test" ? false : undefined,
+    },
+  );
   app
     .getHttpAdapter()
     .getInstance()
@@ -70,6 +74,17 @@ export async function createApplication(environment: Environment) {
     methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "X-Comiku-Request"],
   });
+  // Page heads, mappings and long filename manifests are metadata, not file bodies.
+  app.useBodyParser("json", {
+    limit: "1mb",
+    type: (req) =>
+      /^\/api\/(works\/|typeset\/upload-sessions(?:\/|$|\?)|transfers\/uploads(?:$|\?))/.test(
+        req.url ?? "",
+      ) &&
+      req.headers["content-type"]?.split(";")[0].trim().toLowerCase() ===
+        "application/json",
+  });
+  app.useBodyParser("json", { limit: "100kb" });
   configureApplication(app);
   return app;
 }

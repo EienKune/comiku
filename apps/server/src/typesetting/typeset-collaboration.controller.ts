@@ -1,3 +1,5 @@
+import { TYPESET_IMAGE_MAX_FILES } from "./typeset-image-upload.js";
+import { TypesetFiles } from "./typeset-multipart.js";
 import {
   Body,
   Controller,
@@ -13,7 +15,6 @@ import {
   UseInterceptors,
 } from "@nestjs/common";
 import { ImageReadQueryDto, ImageUrlDto } from "../files/image-url.dto.js";
-import { FilesInterceptor } from "@nestjs/platform-express";
 import {
   ApiBody,
   ApiConsumes,
@@ -65,11 +66,7 @@ export class TypesetCollaborationController {
   @Post("preview")
   @HttpCode(200)
   @Access({ permission: "works:typeset", contentType: "multipart/form-data" })
-  @UseInterceptors(
-    FilesInterceptor("files", 100, {
-      limits: { files: 100, fileSize: 25 * 1024 * 1024 },
-    }),
-  )
+  @UseInterceptors(TypesetFiles)
   @ApiConsumes("multipart/form-data")
   @ApiOperation({ operationId: "previewTypesetCollaborationImport" })
   @ApiOkResponse({ type: TypesetImportPreviewDto })
@@ -80,7 +77,11 @@ export class TypesetCollaborationController {
       properties: {
         expectedRevision: { type: "integer", minimum: 0 },
         idempotencyKey: { type: "string", format: "uuid" },
-        files: { type: "array", items: { type: "string", format: "binary" } },
+        files: {
+          type: "array",
+          maxItems: TYPESET_IMAGE_MAX_FILES,
+          items: { type: "string", format: "binary" },
+        },
       },
     },
   })

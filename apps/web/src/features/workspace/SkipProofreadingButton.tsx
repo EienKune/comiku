@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { components } from "@comiku/api-client";
+import { invalidateWorkViews } from "./work-cache";
 import { Button } from "../../components/ui";
 import { client, queryClient, unwrap } from "../account/api";
 
@@ -81,20 +82,16 @@ export function SkipProofreadingButton({
         }),
       );
       queryClient.setQueryData(["work", workId], latest);
-      await Promise.all(
-        [
-          "works",
-          "dashboard",
-          "dashboard-works",
-          "publishing",
-          "typeset-versions",
-          "translation-editor",
-        ].map((key) =>
-          queryClient.invalidateQueries({
-            queryKey: key === "translation-editor" ? [key, workId] : [key],
-          }),
-        ),
-      );
+      await Promise.all([
+        invalidateWorkViews(),
+        queryClient.invalidateQueries({ queryKey: ["publishing", workId] }),
+        queryClient.invalidateQueries({
+          queryKey: ["typeset-versions", workId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["translation-editor", workId],
+        }),
+      ]);
       await onSkipped?.(latest);
       setWork(null);
       setSuccess(true);

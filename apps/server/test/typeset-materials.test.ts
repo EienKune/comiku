@@ -31,7 +31,11 @@ test("material identity pins formal text and ordered originals", () => {
 
 test("manifest exports immutable formal entries without reading or packaging image bodies", async () => {
   type SyntheticData = {
-    images: { create: Array<{ fileObjectId: string; [key: string]: unknown }> };
+    images: {
+      createMany: {
+        data: Array<{ fileObjectId: string; [key: string]: unknown }>;
+      };
+    };
     [key: string]: unknown;
   };
   let created: SyntheticData | undefined;
@@ -45,7 +49,7 @@ test("manifest exports immutable formal entries without reading or packaging ima
         return {
           ...data,
           id: "material",
-          images: data.images.create.map((image) => ({
+          images: data.images.createMany.data.map((image) => ({
             ...image,
             fileObject: file,
           })),
@@ -108,7 +112,7 @@ test("manifest exports immutable formal entries without reading or packaging ima
       .images[0].markers[0].translation,
     "正式文本",
   );
-  assert.equal(created?.images.create[0].fileObjectId, "file");
+  assert.equal(created?.images.createMany.data[0].fileObjectId, "file");
   assert.equal("fileObjectId" in (created ?? {}), false);
   let fallbackZip: Uint8Array | undefined;
   const fallbackTx = {

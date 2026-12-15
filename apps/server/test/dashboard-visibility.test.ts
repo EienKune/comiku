@@ -46,15 +46,27 @@ for (const { name, groups, expected } of [
           return groups;
         },
       },
-      workStageParticipant: {
-        findMany: async () => [{ workId: "historical-participation" }],
+      workEvent: {
+        findMany: async () =>
+          ["proofread", "unknown"].map((stage) => ({
+            id: stage,
+            work: { workNumber: 1 },
+            workId: "work",
+            action: "stage_started",
+            detail: { stage, privateNote: "not for the activity feed" },
+            createdAt: new Date(),
+          })),
       },
-      workEvent: { findMany: async () => [] },
     } as never);
 
     const result = await service.summary("actor");
 
     assert.equal(result.totalWorks, expected);
+    assert.deepEqual(
+      result.recentActivity.map((event) => event.stage),
+      ["proofread", null],
+    );
+    assert.ok(result.recentActivity.every((event) => !("detail" in event)));
     // The visible total does not redefine existing historical summaries.
     assert.equal(result.myParticipatingWorks, 1);
     assert.equal(

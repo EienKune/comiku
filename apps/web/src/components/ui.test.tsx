@@ -1,3 +1,4 @@
+import { selectChoices } from "./select-options";
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Button, IconButton, SelectField, TextField } from "./ui";
@@ -105,4 +106,41 @@ test("icon button exposes its explicit accessible name", () => {
   expect(
     screen.getByRole("button", { name: "关闭" }).getAttribute("title"),
   ).toBe("关闭");
+});
+
+test("mapping rows share an indexed page list and resolve occupied pages only when opened", () => {
+  const isOptionDisabled = vi.fn((value: string) => value === "p2");
+  const options = selectChoices(
+    Array.from({ length: 1000 }, (_, i) => ({
+      value: `p${i + 1}`,
+      label: `原图第 ${i + 1} 页`,
+    })),
+  );
+  const onValueChange = vi.fn();
+  render(
+    <>
+      <SelectField
+        label="第一张"
+        choices={options}
+        value="p1"
+        onValueChange={onValueChange}
+        isOptionDisabled={isOptionDisabled}
+      />
+      <SelectField label="末张" choices={options} value="p1000" />
+    </>,
+  );
+  const first = screen.getByRole("combobox", { name: "第一张" });
+  expect(screen.getByRole("combobox", { name: "末张" }).textContent).toBe(
+    "原图第 1000 页",
+  );
+  expect(isOptionDisabled).not.toHaveBeenCalled();
+  expect(screen.queryByRole("option")).toBeNull();
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  expect(
+    (document.querySelectorAll('[role="option"]')[1] as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  fireEvent.keyDown(first, { key: "Enter" });
+  expect(onValueChange).toHaveBeenCalledWith("p3");
 });

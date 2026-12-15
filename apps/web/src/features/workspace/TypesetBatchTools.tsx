@@ -237,7 +237,7 @@ export function TypesetBatchTools({
             </Button>
           </header>
           <p>
-            确认取得交接包将开始嵌字，校对将不能普通取消提交。浏览器可能询问是否允许多文件下载；以下结果只表示已交付浏览器，不能确认已保存到本机。
+            服务器交付下载地址时即开始嵌字并锁定各作品的正式译文。下载中断可重新下载，请在浏览器中确认文件已保存。
           </p>
           {error && (
             <p className="account-error" role="alert">

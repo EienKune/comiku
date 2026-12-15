@@ -1,3 +1,4 @@
+import { utcDatabaseUrl } from "./connection.js";
 import {
   Inject,
   Injectable,
@@ -16,7 +17,7 @@ export class PrismaService
   constructor(@Inject(ENVIRONMENT) environment: Environment) {
     super({
       adapter: new PrismaPg({
-        connectionString: environment.databaseUrl,
+        connectionString: utcDatabaseUrl(environment.databaseUrl),
         max: 5,
         connectionTimeoutMillis: 5000,
         idleTimeoutMillis: 30000,

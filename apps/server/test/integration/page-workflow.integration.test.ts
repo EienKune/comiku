@@ -12,6 +12,9 @@ import {
 import { PrismaService } from "../../src/database/prisma.service.js";
 import { FileObjectsService } from "../../src/files/file-objects.service.js";
 import { TranslationsService } from "../../src/translations/translations.service.js";
+import { readWorkDigestCounts } from "../../src/work-reminders/work-reminders.service.js";
+import { DashboardService } from "../../src/dashboard/dashboard.service.js";
+import { WorkQueryDto, WorkView } from "../../src/works/works.dto.js";
 import { WorksService } from "../../src/works/works.service.js";
 loadRootEnvironment();
 const testUrl = process.env.TEST_DATABASE_URL;
@@ -146,6 +149,22 @@ test("page ownership claims, empty-page submissions, cancellation and explicit r
       expectedRevision: 0,
       idempotencyKey: randomUUID(),
     });
+    const partialDigest = await readWorkDigestCounts(db);
+
+    const partialWork = (
+      await works.list(
+        b,
+        Object.assign(new WorkQueryDto(), {
+          view: WorkView.recommended,
+          authorId,
+        }),
+      )
+    ).items.find((w) => w.id === workId);
+    assert.equal(
+      partialWork?.personalTasks?.find((t) => t.stage === "translate")
+        ?.availablePageCount,
+      2,
+    );
     const currentPage = await db.workPageAssignment.findFirstOrThrow({
       where: { workId, stage: "translate", workImageId: ids[0] },
     });
@@ -192,6 +211,11 @@ test("page ownership claims, empty-page submissions, cancellation and explicit r
         expectedRevision: head.revision,
         idempotencyKey: randomUUID(),
       });
+    assert.equal(
+      (await readWorkDigestCounts(db)).availableTranslation,
+      partialDigest.availableTranslation - 1,
+      "only the final claim removes a multi-owner work from the digest",
+    );
     const loser = [b, c].find((id) => id !== winner)!;
     await assert.rejects(
       () =>
@@ -209,6 +233,19 @@ test("page ownership claims, empty-page submissions, cancellation and explicit r
       0,
     );
     await db.userRole.create({ data: { userId: a, role: "admin" } });
+    const dashboard = app.get(DashboardService);
+    const visible = (await dashboard.summary(a)).pendingCandidates;
+    assert.ok(visible);
+    await db.author.update({
+      where: { id: authorId },
+      data: { deletedAt: new Date() },
+    });
+    assert.equal((await dashboard.summary(a)).pendingCandidates, visible - 1);
+    await db.author.update({
+      where: { id: authorId },
+      data: { deletedAt: null },
+    });
+    assert.equal((await dashboard.summary(a)).pendingCandidates, visible);
     head = await works.updateCollaboration(a, workId, {
       collaborationMode: "single",
       expectedRevision: head.revision,
@@ -221,8 +258,27 @@ test("page ownership claims, empty-page submissions, cancellation and explicit r
       true,
       "progress-free conversion keeps earliest member for all originals",
     );
+    const impacted = heads(head, a).filter((p) =>
+      ids.slice(1).includes(p.imageId),
+    );
+    await assert.rejects(
+      works.updateCollaboration(a, workId, {
+        collaborationMode: "multi",
+        retainedTranslationImageIds: [ids[0]],
+        confirmClearDraft: true,
+        impactImageIds: ids.slice(1),
+        impactTranslationHeads: impacted.map((p) => ({
+          ...p,
+          generation: p.generation + 1,
+        })),
+        expectedRevision: head.revision,
+        idempotencyKey: randomUUID(),
+      }),
+      /第 2、3 页.*稿件.*变化/,
+    );
     head = await works.updateCollaboration(a, workId, {
       collaborationMode: "multi",
+      impactTranslationHeads: impacted,
       retainedTranslationImageIds: [ids[0]],
       confirmClearDraft: true,
       impactImageIds: ids.slice(1),
@@ -316,6 +372,31 @@ test("page ownership claims, empty-page submissions, cancellation and explicit r
       head.revision,
       beforeOtherTab.revision,
       "other-tab entry save does not change work revision",
+    );
+    for (const impactTranslationHeads of [
+      undefined,
+      oldHeads,
+      [...oldHeads, ...oldHeads],
+    ]) {
+      await assert.rejects(
+        works.leaveStage(a, workId, {
+          stage: "translate",
+          confirmClearDraft: true,
+          impactImageIds: [ids[0]],
+          impactTranslationHeads,
+          expectedRevision: head.revision,
+          idempotencyKey: randomUUID(),
+        }),
+        /第 1 页.*稿件.*变化/,
+      );
+    }
+    assert.equal(
+      (
+        await db.translationEntry.findUniqueOrThrow({
+          where: { id: createdDraft.entries[0].id },
+        })
+      ).translatedText,
+      "Saved translation",
     );
     await assert.rejects(
       () =>
@@ -443,8 +524,23 @@ test("page ownership claims, empty-page submissions, cancellation and explicit r
       /管理员/,
     );
     await db.userRole.create({ data: { userId: loser, role: "admin" } });
+    await assert.rejects(
+      works.updateStageAssignments(loser, workId, {
+        ...releaseScope,
+        impactTranslationHeads: oldHeads,
+        idempotencyKey: randomUUID(),
+      }),
+      /第 1 页.*稿件.*变化/,
+    );
+    const submittedWinner = () =>
+      head.participants.find(
+        (p) => p.userId === winner && p.stage === "translate" && !p.leftAt,
+      )!;
+    const originalDelivery = submittedWinner().submittedAt;
+    assert.ok(originalDelivery);
     head = await works.updateStageAssignments(loser, workId, {
       participantId: releasedMemberId,
+      impactTranslationHeads: heads(head, a),
       stage: "translate",
       imageIds: [],
       confirmClearDraft: true,
@@ -486,6 +582,32 @@ test("page ownership claims, empty-page submissions, cancellation and explicit r
         .every((p) => p.isSubmitted),
       true,
     );
+    assert.equal(submittedWinner().submittedAt, null);
+    head = await works.updateStageAssignments(winner, workId, {
+      stage: "translate",
+      imageIds: ids.slice(1),
+      confirmClearDraft: true,
+      impactImageIds: [ids[0]],
+      impactTranslationHeads: heads(head, winner),
+      expectedRevision: head.revision,
+      idempotencyKey: randomUUID(),
+    });
+    assert.equal(
+      submittedWinner().submittedAt,
+      originalDelivery,
+      "returning only an added page restores the original submission date",
+    );
+    assert.equal(
+      head.workflowStatus,
+      "translating",
+      "the returned page still needs an owner",
+    );
+    head = await works.claimStage(winner, workId, {
+      stage: "translate",
+      imageIds: [ids[0]],
+      expectedRevision: head.revision,
+      idempotencyKey: randomUUID(),
+    });
     head = await works.submitStage(winner, workId, {
       pageHeads: heads(head, winner),
       stage: "translate",
@@ -710,6 +832,8 @@ test("page ownership claims, empty-page submissions, cancellation and explicit r
       translations.createEntry(b, ids[1], createInput(1)),
       /新的正式版本/,
     );
+    const proofreadStampBeforePatch = head.proofreadDraftStamp;
+    assert.ok(proofreadStampBeforePatch);
     const preRefreshImageRevision = baseline.images[1].translationRevision;
     baseline = await translations.getEditor(b, workId);
     assert.equal(
@@ -729,6 +853,10 @@ test("page ownership claims, empty-page submissions, cancellation and explicit r
     );
     const entryA = baseline.images[0].entries[0];
     const entryB = addedOnSamePage.entries.at(-1)!;
+    assert.notEqual(
+      (await works.get(workId, a)).proofreadDraftStamp,
+      proofreadStampBeforePatch,
+    );
     const beforePatches = await translations.previewLabelPlusImport(
       b,
       workId,

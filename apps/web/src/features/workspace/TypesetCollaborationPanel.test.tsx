@@ -12,6 +12,9 @@ import { uploadTypesetFiles } from "./typeset-upload-transfer";
 import { TypesetCollaborationPanel } from "./TypesetCollaborationPanel";
 import { File as NodeFile } from "node:buffer";
 import { zipSync } from "fflate";
+vi.mock("../account/account-context", () => ({
+  useAccount: () => ({ id: "a" }),
+}));
 vi.mock("./typeset-upload-transfer", () => ({ uploadTypesetFiles: vi.fn() }));
 beforeEach(() => {
   vi.stubGlobal(
@@ -46,9 +49,6 @@ beforeEach(() => {
       }) as never,
   );
 });
-vi.mock("./typeset-batch-api", () => ({
-  refreshTypesetWork: vi.fn(async () => undefined),
-}));
 const state = {
   revision: 5,
   editorEpoch: 2,
@@ -109,7 +109,8 @@ test("previews current-work files, ignores other owners and saves only explicit 
           ],
         });
       if (url.endsWith("/apply")) return Response.json({ revision: 6 });
-      if (url.includes("/url")) return Response.json({ url: "/fixture.png" });
+      if (url.includes("/url"))
+        return Response.json({ url: "/api/fixture.png" });
       return Response.json(state);
     }),
   );
@@ -191,7 +192,7 @@ test("replays a committed multi-page apply after a lost response without uploadi
           : Response.json({ revision: 6, savedDraftIds: ["adopted"] });
       }
       return Response.json(
-        url.includes("/url") ? { url: "/fixture.png" } : state,
+        url.includes("/url") ? { url: "/api/fixture.png" } : state,
       );
     }),
   );
@@ -219,7 +220,7 @@ test("published output remains viewable with no upload or self-submission mutati
     vi.fn(async (url: string) =>
       Response.json(
         url.includes("/url")
-          ? { url: "/fixture.png" }
+          ? { url: "/api/fixture.png" }
           : { ...state, workflowStatus: "published" },
       ),
     ),
@@ -241,7 +242,7 @@ test("keeps the own-page upload entry discoverable before handoff starts", async
     vi.fn(async (url: string) =>
       Response.json(
         url.includes("/url")
-          ? { url: "/fixture.png" }
+          ? { url: "/api/fixture.png" }
           : {
               ...state,
               workflowStatus: "pending_typeset",
@@ -280,7 +281,7 @@ test("retains local mapping after failed uploads and retries the same selected f
               ],
             }
           : url.includes("/url")
-            ? { url: "/fixture.png" }
+            ? { url: "/api/fixture.png" }
             : state,
       ),
     ),
@@ -315,11 +316,12 @@ test("observes cached thumbnails too so a stale signed URL refreshes on remount"
       observe(target: Element) {
         targets.push(target);
       }
+      unobserve() {}
       disconnect() {}
     },
   );
   const fetcher = vi.fn(async (url: string) =>
-    Response.json(url.includes("/url") ? { url: "/fresh.png" } : state),
+    Response.json(url.includes("/url") ? { url: "/api/fresh.png" } : state),
   );
   vi.stubGlobal("fetch", fetcher);
   const client = new QueryClient({
@@ -330,23 +332,142 @@ test("observes cached thumbnails too so a stale signed URL refreshes on remount"
       "typeset-collaboration-image",
       "/api/works/work/typeset/collaboration/drafts/d1/url?variant=thumbnail",
       1,
+      "a",
     ],
-    { url: "/expired.png" },
+    { url: "/api/expired.png", status: "ready", expiresInSeconds: 120 },
     { updatedAt: Date.now() - 180000 },
   );
   mount(client);
   const image = await screen.findByRole("img", { name: "第 1 页成图" });
-  expect(image.getAttribute("src")).toBe("/expired.png");
-  await waitFor(() => expect(targets).toContain(image));
+  expect(image.getAttribute("src")).toBe("/api/expired.png");
+  await waitFor(() =>
+    expect(targets.some((target) => target.contains(image))).toBe(true),
+  );
   act(() => {
     for (const callback of callbacks)
       callback(
-        [{ isIntersecting: true } as IntersectionObserverEntry],
+        targets
+          .filter((target) => target.contains(image))
+          .map(
+            (target) =>
+              ({ target, isIntersecting: true }) as IntersectionObserverEntry,
+          ),
         {} as IntersectionObserver,
       );
   });
-  await waitFor(() => expect(image.getAttribute("src")).toBe("/fresh.png"));
+  await waitFor(() => expect(image.getAttribute("src")).toBe("/api/fresh.png"));
   expect(
     fetcher.mock.calls.some(([url]) => url.includes("/drafts/d1/url")),
   ).toBe(true);
+});
+
+test("only pending drafts allow another submission and the page gaps are visible", async () => {
+  const submitted = { ...state.drafts[0], submittedRevision: 1 };
+  const fixture = {
+    ...state,
+    pages: [...state.pages, { id: "p4", orderIndex: 3, assignment: null }],
+    drafts: [submitted, { ...submitted, workImageId: "p2", id: "d2" }],
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.includes("/url")
+          ? { url: "/api/fixture.png", status: "ready", expiresInSeconds: 300 }
+          : fixture,
+      ),
+    ),
+  );
+  mount();
+  expect(
+    (
+      (await screen.findByRole("button", {
+        name: "本人已交齐",
+      })) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  expect(screen.getByText(/全作缺图 2 页.*未分配 1 页/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "取消本人提交" })).toBeTruthy();
+});
+test("a failed derivative still offers the original and its viewer", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.includes("/url")
+          ? {
+              url: "/api/fallback.png",
+              status: "failed",
+              expiresInSeconds: 300,
+            }
+          : state,
+      ),
+    ),
+  );
+  mount();
+  const image = await screen.findByRole("img", { name: "第 1 页成图" });
+  expect(image.getAttribute("src")).toBe("/api/fallback.png");
+  expect(image.closest("button")).toBeTruthy();
+});
+test("queued thumbnails poll to ready, and a broken link retries without opening the viewer", async () => {
+  let hits = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      Response.json(
+        !url.includes("/url")
+          ? state
+          : ++hits === 1
+            ? { url: null, status: "queued", expiresInSeconds: 0 }
+            : {
+                url: "/api/preview" + hits + ".png",
+                status: "ready",
+                expiresInSeconds: 300,
+              },
+      ),
+    ),
+  );
+  mount();
+  expect(await screen.findByText("生成缩略图中…")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: /重试.*第 1 页成图/ }),
+  ).toBeNull();
+  expect(screen.queryByRole("img")).toBeNull();
+  const picture = await screen.findByRole(
+    "img",
+    { name: "第 1 页成图" },
+    { timeout: 3500 },
+  );
+  expect(picture.getAttribute("src")).toBe("/api/preview2.png");
+  fireEvent.error(picture);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /重试.*第 1 页成图/ }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("img", { name: "第 1 页成图" }).getAttribute("src"),
+    ).toBe("/api/preview3.png"),
+  );
+  expect(screen.queryByRole("region", { name: "原图成图对比" })).toBeNull();
+});
+
+test("summarises long contiguous assignments and distinguishes work-wide gaps", async () => {
+  const pages = Array.from({ length: 101 }, (_, i) => ({
+    id: `p${i + 1}`,
+    orderIndex: i,
+    assignment: { participantId: "pa" },
+  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.includes("/url")
+          ? { url: "/api/fixture.png" }
+          : { ...state, pages },
+      ),
+    ),
+  );
+  mount();
+  expect(await screen.findByText("本人认领：第 1–101 页")).toBeTruthy();
+  expect(screen.getByText("本人缺页：2–101")).toBeTruthy();
 });

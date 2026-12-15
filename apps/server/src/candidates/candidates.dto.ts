@@ -1,3 +1,4 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import { SourceAccountSummaryDto } from "../authors/authors.dto.js";
 import { SourceFilterQueryDto } from "../source-identity/source-filter.js";
 import { Transform, Type } from "class-transformer";
@@ -351,13 +352,13 @@ export class CandidateActionItemDto {
     format: "uuid",
     isArray: true,
     minItems: 1,
-    maxItems: 1000,
+    maxItems: MAX_WORK_PAGES,
     description: "入库采用的图片及页序；省略则采用全部图片",
   })
   @ValidateIf((_object, value) => value !== undefined)
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(1000)
+  @ArrayMaxSize(MAX_WORK_PAGES)
   @ArrayUnique()
   @IsUUID(undefined, { each: true })
   mediaIds?: string[];

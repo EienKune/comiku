@@ -271,7 +271,7 @@ export function parseEnvironment(input: NodeJS.ProcessEnv): Environment {
   ];
   if (
     integer("TYPESET_BATCH_MAX_WORKS", 20, 1) > 20 ||
-    integer("TYPESET_BATCH_MAX_MIB", 512, 1) > 1024
+    integer("TYPESET_BATCH_MAX_MIB", 1024, 1) > 1024
   ) {
     throw new Error(
       "Typeset batch limits must be at most 20 works and 1024 MiB.",
@@ -431,7 +431,7 @@ export function parseEnvironment(input: NodeJS.ProcessEnv): Environment {
     sourceCooldownMinutes: integer("SOURCE_COOLDOWN_MINUTES", 360, 1),
     sourceMediaMaxBytes: sourceMediaMaxMiB * 1024 * 1024,
     typesetBatchMaxBytes:
-      integer("TYPESET_BATCH_MAX_MIB", 512, 1) * 1024 * 1024,
+      integer("TYPESET_BATCH_MAX_MIB", 1024, 1) * 1024 * 1024,
     typesetBatchMaxWorks: integer("TYPESET_BATCH_MAX_WORKS", 20, 1),
     objectStorageDriver,
     ...(objectStorageDriver === "local" ? { localStoragePath } : {}),
