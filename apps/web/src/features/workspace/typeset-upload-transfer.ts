@@ -1,4 +1,4 @@
-import { MAX_TYPESET_IMAGES } from "./typeset-limits";
+import { MAX_TYPESET_IMAGES, MAX_TYPESET_BYTES } from "./typeset-limits";
 import type { components } from "@comiku/api-client";
 import { authenticatedFetch, client, unwrap } from "../account/api";
 import { pollTransfer } from "./transfers-api";
@@ -36,7 +36,7 @@ export async function matchTypesetSessionFiles(
   )
     throw new Error("重试文件与上传会话不匹配，请重新选择文件");
   const available = [];
-  // Hash one file at a time: an entire selected batch can reach 512 MiB.
+  // Hash one file at a time: an entire selected batch can reach 1 GiB.
   for (const file of files) {
     options.signal?.throwIfAborted();
     available.push({
@@ -128,7 +128,7 @@ async function uploadTypesetFilesInternal(
   if (
     files.length > MAX_TYPESET_IMAGES ||
     files.reduce((sum, file) => sum + file.size, 0) >
-      (options.maxTotalBytes ?? 512 * 1024 * 1024)
+      (options.maxTotalBytes ?? MAX_TYPESET_BYTES)
   )
     throw new Error("所选文件超过整批数量或容量上限");
   for (const file of files) {

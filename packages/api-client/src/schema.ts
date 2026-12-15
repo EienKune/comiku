@@ -5466,6 +5466,7 @@ export interface components {
             expiresInSeconds?: number;
         };
         TypesetVersionImageDto: {
+            size: number;
             /** Format: uuid */
             supplementId: string | null;
             supplementPosition: string | null;
@@ -5712,6 +5713,7 @@ export interface components {
             user: components["schemas"]["TypesetCollaborationUserDto"];
         };
         TypesetDraftDto: {
+            size: number;
             /** Format: uuid */
             id: string;
             /** Format: uuid */

@@ -36,6 +36,7 @@ COPY --from=build /app/apps/server/package.json ./package.json
 COPY --from=build /app/apps/server/dist ./dist
 ARG COMIKU_RELEASE=unconfigured
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 COMIKU_RELEASE=${COMIKU_RELEASE}
+RUN install -d -m 0700 -o node -g node /var/lib/comiku/exports
 USER node
 CMD ["node", "dist/main.js"]
 

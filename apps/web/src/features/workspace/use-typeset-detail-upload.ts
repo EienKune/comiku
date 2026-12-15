@@ -1,3 +1,4 @@
+import type { components } from "@comiku/api-client";
 import { useEffect, useRef, useState } from "react";
 import { collaborationRequest } from "./collaboration-request";
 import { uploadTypesetFiles } from "./typeset-upload-transfer";
@@ -14,11 +15,12 @@ export type TypesetDetailPreview = {
     id: string;
     sourceName: string;
     suggestedWorkImageId: string | null;
+    size: number;
     pageNumber?: number | null;
     localUrl?: string;
   }[];
 };
-type BoundTypesetPreview = TypesetDetailPreview & {
+type BoundTypesetPreview = components["schemas"]["TypesetImportPreviewDto"] & {
   imageIds: Record<string, string>;
 };
 export function useTypesetDetailUpload(
@@ -82,6 +84,7 @@ export function useTypesetDetailUpload(
             expectedRevision: revision,
             images: images.map((image) => ({
               id: image.id,
+              size: image.size,
               sourceName: image.sourceName,
               suggestedWorkImageId: null,
               pageNumber: image.pageNumber,
@@ -135,20 +138,19 @@ export function useTypesetDetailUpload(
           },
         });
         active.signal.throwIfAborted();
-        const preview = await collaborationRequest<TypesetDetailPreview>(
-          `/api/works/${workId}/typeset/collaboration/preview-session`,
-          {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            signal: active.signal,
-            body: JSON.stringify({
-              sessionId: session.id,
-              expectedRevision: revision,
-              idempotencyKey: crypto.randomUUID(),
-              ...(options.rebind ? { rebind: true } : {}),
-            }),
-          },
-        );
+        const preview = await collaborationRequest<
+          components["schemas"]["TypesetImportPreviewDto"]
+        >(`/api/works/${workId}/typeset/collaboration/preview-session`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          signal: active.signal,
+          body: JSON.stringify({
+            sessionId: session.id,
+            expectedRevision: revision,
+            idempotencyKey: crypto.randomUUID(),
+            ...(options.rebind ? { rebind: true } : {}),
+          }),
+        });
         const remote = session.files.flatMap((file) => file.images);
         if (remote.length !== ids.length)
           throw new Error("文件校验结果不完整，请重试保存");

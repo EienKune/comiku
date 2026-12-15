@@ -5,6 +5,7 @@ import {
   WorkStage,
   WorkflowStatus,
 } from "../generated/prisma/client.js";
+import { MAX_TYPESET_VERSION_BYTES } from "../workflow/page-limits.js";
 import { assertProductionWritable } from "../workflow/review-policy.js";
 import { assertCurrentHandoff } from "../workflow/revision-policy.js";
 
@@ -125,6 +126,11 @@ export async function aggregateTypesetTx(
           );
         })));
   if (!complete) return null;
+  if (
+    drafts.reduce((sum, draft) => sum + Number(draft.fileObject.size), 0) >
+    MAX_TYPESET_VERSION_BYTES
+  )
+    throw new ConflictException("完整成图不能超过 1 GiB，请调整后重新提交");
   const ordered =
     work.collaborationMode === "single"
       ? drafts

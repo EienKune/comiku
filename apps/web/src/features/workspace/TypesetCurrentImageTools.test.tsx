@@ -42,15 +42,6 @@ test("single pending-publication tools add an explicit cover and confirm removal
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       requests.push({ url, init });
-      if (url.endsWith("/versions"))
-        return Response.json({
-          items: [
-            {
-              id: "version",
-              images: [{ id: "cover", supplementId: "stable-cover" }],
-            },
-          ],
-        });
       if (url.endsWith("/url")) return Response.json({ url: "/fixture.png" });
       return Response.json({});
     }),
@@ -63,6 +54,14 @@ test("single pending-publication tools add an explicit cover and confirm removal
       <TypesetCurrentImageTools
         workId="work"
         versionId="version"
+        versionImages={[
+          {
+            id: "cover",
+            workImageId: null,
+            size: 12,
+            supplementId: "stable-cover",
+          },
+        ]}
         imageId="cover"
         workImageId={null}
         images={[]}

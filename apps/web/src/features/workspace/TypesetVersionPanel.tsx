@@ -514,7 +514,7 @@ export function TypesetVersionPanel({
             />
             <small>
               可加入说明图，成图数量和尺寸可与原图不同。每版 1–
-              {MAX_TYPESET_IMAGES} 张，每张最多 25 MiB，合计最多 250 MiB。
+              {MAX_TYPESET_IMAGES} 张，每张最多 25 MiB，合计最多 1 GiB。
             </small>
           </div>
           <SelectField
@@ -808,6 +808,7 @@ export function TypesetVersionPanel({
           <TypesetCurrentImageTools
             workId={work.id}
             versionId={previewVersion.id}
+            versionImages={previewVersion.images}
             imageId={previewImage.id}
             workImageId={previewImage.workImageId}
             images={work.images}

@@ -1,4 +1,7 @@
-import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
+import {
+  MAX_WORK_PAGES,
+  MAX_TYPESET_VERSION_BYTES,
+} from "../workflow/page-limits.js";
 import {
   lockVerifiedTypesetSession,
   verifiedTypesetImage,
@@ -240,10 +243,10 @@ export class SingleTypesetSupplementsService {
           images.length >= MAX_WORK_PAGES ||
           original.images.reduce((n, i) => n + Number(i.fileObject.size), 0) +
             Number(file.size) >
-            250 * 1024 * 1024
+            MAX_TYPESET_VERSION_BYTES
         )
           throw new ConflictException(
-            `完整成图不能超过${MAX_WORK_PAGES}张或250MiB`,
+            `完整成图不能超过${MAX_WORK_PAGES}张或 1 GiB`,
           );
         supplementId = randomUUID();
         const image = {

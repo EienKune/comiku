@@ -1,4 +1,7 @@
-import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
+import {
+  MAX_WORK_PAGES,
+  MAX_TYPESET_VERSION_BYTES,
+} from "../workflow/page-limits.js";
 import { basename, extname } from "node:path";
 import {
   prepareManualUpload,
@@ -61,9 +64,9 @@ export function validateTypesetSelection(
     throw new Error(`每部作品须包含 1–${MAX_WORK_PAGES} 张成图`);
   if (
     images.reduce((total, image) => total + image.size, 0) >
-    TYPESET_BATCH_MAX_ZIP_BYTES
+    MAX_TYPESET_VERSION_BYTES
   )
-    throw new Error("单作品成图总量不能超过 250 MiB");
+    throw new Error("单作品成图总量不能超过 1 GiB");
   const containers = new Set(
     images.filter((image) => image.archive).map((image) => image.uploadFileId),
   );

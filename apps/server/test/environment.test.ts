@@ -131,7 +131,7 @@ test("validates configuration and uses explicit development defaults", () => {
     sourceFailureThreshold: 3,
     sourceCooldownMinutes: 360,
     sourceMediaMaxBytes: 50 * 1024 * 1024,
-    typesetBatchMaxBytes: 512 * 1024 * 1024,
+    typesetBatchMaxBytes: 1024 * 1024 * 1024,
     typesetBatchMaxWorks: 20,
     objectStorageDriver: "local",
     localStoragePath: expectLocalStoragePath(),

@@ -1,3 +1,4 @@
+import { checkTypesetCapacity } from "./typeset-limits";
 import { selectChoices } from "../../components/select-options";
 import { TypesetImage as Image } from "./TypesetImage";
 import { TypesetComparePane, TypesetZoom } from "./TypesetCompareControls";
@@ -10,9 +11,13 @@ import { Button, SelectControl, Surface } from "../../components/ui";
 import { collaborationRequest } from "./collaboration-request";
 import { refreshTypesetWork } from "./typeset-batch-api";
 import "./typeset-collaboration.css";
-import { useTypesetDetailUpload } from "./use-typeset-detail-upload";
+import {
+  useTypesetDetailUpload,
+  type TypesetDetailPreview,
+} from "./use-typeset-detail-upload";
 
 type Draft = {
+  size: number;
   id: string;
   workImageId: string | null;
   participantId: string;
@@ -34,18 +39,7 @@ type State = {
   participants: { id: string; userId: string; user: { displayName: string } }[];
   drafts: Draft[];
 };
-type Preview = {
-  idempotencyKey?: string;
-  sessionId: string;
-  expectedRevision: number;
-  images: {
-    id: string;
-    sourceName: string;
-    suggestedWorkImageId: string | null;
-    pageNumber?: number | null;
-    localUrl?: string;
-  }[];
-};
+type Preview = TypesetDetailPreview & { idempotencyKey?: string };
 type Mapping = {
   imageId: string;
   workImageId?: string;
@@ -266,6 +260,14 @@ export function TypesetCollaborationPanel({
         .map((mapping) => mapping.workImageId);
       if (new Set(pages).size !== pages.length)
         throw new Error("同一原稿页只能选择一张成图");
+      checkTypesetCapacity(
+        state.drafts,
+        mappings.flatMap((mapping, index) =>
+          mapping.ignored
+            ? []
+            : [{ ...mapping, size: preview.images[index].size }],
+        ),
+      );
       const staged = await upload.prepare(
         valid.map((mapping) => mapping.imageId),
         { rebind },

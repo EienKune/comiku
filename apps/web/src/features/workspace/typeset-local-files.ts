@@ -1,4 +1,4 @@
-import { MAX_TYPESET_IMAGES } from "./typeset-limits";
+import { MAX_TYPESET_IMAGES, MAX_TYPESET_BYTES } from "./typeset-limits";
 import { Unzip, UnzipInflate } from "fflate";
 import { typesetImageDimensions } from "./typeset-image-dimensions";
 import {
@@ -29,10 +29,11 @@ export function releaseLocalTypesetImages(images: LocalTypesetImage[]) {
 async function expandArchive(
   file: File,
   signal?: AbortSignal,
-  remainingBytes = 512 * MiB,
+  remainingBytes = MAX_TYPESET_BYTES,
   remainingImages = MAX_TYPESET_IMAGES,
 ) {
-  const entries: { name: string; chunks: Uint8Array[]; size: number }[] = [];
+  const entries: File[] = [];
+  let imageCount = 0;
   let total = 0,
     count = 0;
   let failure: Error | undefined;
@@ -62,31 +63,38 @@ async function expandArchive(
     if (!/\.(png|jpe?g|webp)$/i.test(entry.name) || parts.includes("__MACOSX"))
       return;
     if (
-      entries.length >= remainingImages ||
+      ++imageCount > remainingImages ||
       (entry.originalSize ?? 0) > 25 * MiB
     ) {
       failure = new Error("ZIP 图片数量或单图容量超限");
       return;
     }
-    const result = { name: parts.at(-1)!, chunks: [] as Uint8Array[], size: 0 };
-    entries.push(result);
-    entry.ondata = (error, chunk) => {
+    const name = parts.at(-1)!;
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    entry.ondata = (error, chunk, final) => {
       if (failure) return;
       if (error) {
         failure = error;
         return;
       }
       total += chunk.length;
-      result.size += chunk.length;
-      if (
-        result.size > 25 * MiB ||
-        total > Math.min(250 * MiB, remainingBytes)
-      ) {
-        failure = new Error("ZIP 解压后超过 25 MiB/图或 250 MiB/包上限");
+      size += chunk.length;
+      if (size > 25 * MiB || total > remainingBytes) {
+        failure = new Error("ZIP 解压后超过 25 MiB/图或 1 GiB/批上限");
         entry.terminate();
         return;
       }
-      result.chunks.push(chunk);
+      chunks.push(chunk);
+      // Release the inflated buffers for each image before reading the rest of the ZIP.
+      if (final) {
+        entries.push(
+          new File(chunks as BlobPart[], name, {
+            type: typesetUploadContentType({ name } as File),
+          }),
+        );
+        chunks.length = 0;
+      }
     };
     entry.start();
   });
@@ -108,14 +116,9 @@ async function expandArchive(
       }
     }
     if (failure) throw failure;
+    if (entries.length !== imageCount) throw new Error("ZIP 图片数据不完整");
     if (!entries.length) throw new Error(`${file.name}：ZIP 内没有支持的成图`);
-    return entries.map((entry) => {
-      const image = new File(entry.chunks as BlobPart[], entry.name, {
-        type: typesetUploadContentType({ name: entry.name } as File),
-      });
-      entry.chunks = [];
-      return image;
-    });
+    return entries;
   } finally {
     await reader.cancel();
     reader.releaseLock();
@@ -134,14 +137,14 @@ export async function prepareLocalTypesetImages(
   if (
     !files.length ||
     files.length > MAX_TYPESET_IMAGES ||
-    files.reduce((sum, file) => sum + file.size, 0) > 512 * MiB
+    files.reduce((sum, file) => sum + file.size, 0) > MAX_TYPESET_BYTES
   )
-    throw new Error("所选文件超过整批数量或 512 MiB 容量上限");
+    throw new Error("所选文件超过整批数量或 1 GiB 容量上限");
   try {
     for (const input of files) {
       options.signal?.throwIfAborted();
       const archive = typesetUploadContentType(input) === "application/zip";
-      if (!input.size || input.size > (archive ? 250 : 25) * MiB)
+      if (!input.size || input.size > (archive ? MAX_TYPESET_BYTES : 25 * MiB))
         throw new Error(`${input.name} 为空或超过单文件容量上限`);
       options.onProgress?.(`正在本地读取：${input.name}`);
       const container = crypto.randomUUID();
@@ -149,16 +152,16 @@ export async function prepareLocalTypesetImages(
         ? await expandArchive(
             input,
             options.signal,
-            512 * MiB - bytes,
+            MAX_TYPESET_BYTES - bytes,
             MAX_TYPESET_IMAGES - images.length,
           )
         : [input];
       for (const file of entries) {
         options.signal?.throwIfAborted();
         bytes += file.size;
-        if (images.length >= MAX_TYPESET_IMAGES || bytes > 512 * MiB)
+        if (images.length >= MAX_TYPESET_IMAGES || bytes > MAX_TYPESET_BYTES)
           throw new Error(
-            `解压后超过整批 ${MAX_TYPESET_IMAGES} 张或 512 MiB 容量上限`,
+            `解压后超过整批 ${MAX_TYPESET_IMAGES} 张或 1 GiB 容量上限`,
           );
         if (!file.size || file.size > 25 * MiB || file.name.length > 255)
           throw new Error(`${file.name} 为空、名称过长或超过单图容量上限`);
