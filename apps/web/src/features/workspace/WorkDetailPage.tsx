@@ -716,11 +716,7 @@ export function WorkDetailPage() {
                           available={work.canSkipProofreading}
                           reason={work.skipProofreadingUnavailableReason}
                           disabled={action.busy}
-                          onSkipped={async (updated) => {
-                            queryClient.setQueryData(["work", id], updated);
-                            discardEditorCache();
-                            await invalidateWorkViews(id);
-                          }}
+                          onSkipped={discardEditorCache}
                         />
                       )}
                     {coordinationStages.map((itemStage) => {
