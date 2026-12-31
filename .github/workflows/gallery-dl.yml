@@ -1,0 +1,27 @@
+name: Check gallery-dl releases
+
+on:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: gallery-dl-release-check
+
+jobs:
+  check:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s scripts -p test_check_gallery_dl.py
+      - run: python3 scripts/check_gallery_dl.py --notify
+        env:
+          GH_TOKEN: ${{ github.token }}

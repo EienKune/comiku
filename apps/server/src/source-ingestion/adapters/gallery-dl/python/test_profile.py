@@ -5,12 +5,19 @@ from gallery_dl.extractor import twitter, pixiv, common
 from gallery_dl.extractor.common import Extractor
 
 class ProfileTests(unittest.TestCase):
+    def test_shared_runtime_rejects_a_mismatched_install_before_network(self):
+        self.assertTrue(adapter.runtime_matches_pin())
+        with patch.object(adapter.version, "__version__", "0.0.0"):
+            for platform in ("pixiv", "x"):
+                with self.assertRaisesRegex(adapter.AdapterError, "runtime_unavailable"):
+                    adapter.collect_profile({"platform": platform, "remote_id": "42"})
+
     def test_profile_metadata_uses_id_and_never_timeline(self):
         seen=[]
         def metadata(ext):
             seen.append(ext.user)
             return iter(((2, '', {'id': 42, 'name': 'latest_name', 'nick': 'Artist', 'profile_image': 'https://pbs.twimg.com/profile_images/42/a.jpg'}),))
-        with patch.object(twitter.TwitterInfoExtractor, 'items', metadata), patch.object(twitter.TwitterAPI, 'user_tweets', side_effect=AssertionError('timeline must not run')):
+        with patch.object(twitter.TwitterInfoExtractor, 'items', metadata), patch.object(twitter.TwitterAPI, 'user_tweets_and_replies', side_effect=AssertionError('timeline must not run')):
             result=adapter.collect_profile({'platform':'x','remote_id':'42','handle':'stale_name'})
         self.assertEqual(['id:42'],seen)
         self.assertEqual('42',result['profile']['external_user_id'])
