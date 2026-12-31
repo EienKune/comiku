@@ -20,17 +20,17 @@ from gallery_dl.extractor import twitter, pixiv, common
 class AdapterTests(unittest.TestCase):
     def test_bound_x_uses_numeric_id_not_stale_handle(self):
         source = {"platform": "x", "remote_id": "42", "handle": "old_name"}
-        original = twitter.TwitterWithRepliesExtractor.from_url
+        original = twitter.TwitterTweetsExtractor.from_url
         seen = []
         def capture(url):
             seen.append(url)
             return original(url)
-        with patch.object(twitter.TwitterWithRepliesExtractor, "from_url", capture), patch.object(twitter.TwitterWithRepliesExtractor, "tweets", lambda e: iter(())), patch.object(twitter.TwitterWithRepliesExtractor, "items", lambda e: iter(())):
+        with patch.object(twitter.TwitterTweetsExtractor, "from_url", capture), patch.object(twitter.TwitterTweetsExtractor, "tweets", lambda e: iter(())), patch.object(twitter.TwitterTweetsExtractor, "items", lambda e: iter(())):
             try:
                 adapter.collect(source, None)
             except adapter.AdapterError:
                 pass  # URL assertion is independent of HTTP fixture coverage.
-        self.assertEqual(["https://x.com/id:42/with_replies"], seen)
+        self.assertEqual(["https://x.com/id:42/all"], seen)
 
     def test_missing_user_is_source_failure_after_identity_resolution(self):
         # Run gallery-dl's own user resolver against a missing-user response.
@@ -65,7 +65,7 @@ class AdapterTests(unittest.TestCase):
         with patch.object(twitter.TwitterExtractor, "request", request), \
                 patch.object(twitter.TwitterAPI, "_transaction_id", lambda *args: None), \
                 patch.object(twitter.TwitterAPI, "_handle_ratelimit", lambda *args: None), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "items", self.x_conversion):
+                patch.object(twitter.TwitterTweetsExtractor, "items", self.x_conversion):
             return adapter.collect(dict(self.source, cutoff="2026-10-03T00:00:00Z"), "same")
 
     def http_response(self, status, body):
@@ -165,7 +165,7 @@ class AdapterTests(unittest.TestCase):
         def conversion(extr):
             for raw in extr.tweets():
                 yield 2, "", {"tweet_id": raw["rest_id"], "author": {"id": "42"}, "date": "2026-10-02 10:00:00", "count": 1}
-        with patch.object(twitter.TwitterAPI, "_call", response), patch.object(twitter.TwitterWithRepliesExtractor, "tweets", native_tweets), patch.object(twitter.TwitterWithRepliesExtractor, "items", conversion):
+        with patch.object(twitter.TwitterAPI, "_call", response), patch.object(twitter.TwitterTweetsExtractor, "tweets", native_tweets), patch.object(twitter.TwitterTweetsExtractor, "items", conversion):
             first = adapter.collect(self.source, None)
             self.assertEqual(70, len(first["records"]))
             self.assertEqual("page2", first["next"])
@@ -346,7 +346,7 @@ class AdapterTests(unittest.TestCase):
                 if raw["legacy"]["id_str"] == "100":
                     raise KeyError("synthetic missing media")
                 yield 2, "", {"tweet_id": raw["legacy"]["id_str"]}
-        with patch.object(twitter.TwitterWithRepliesExtractor, "tweets", tweets), patch.object(twitter.TwitterWithRepliesExtractor, "items", conversion):
+        with patch.object(twitter.TwitterTweetsExtractor, "tweets", tweets), patch.object(twitter.TwitterTweetsExtractor, "items", conversion):
             page = adapter.collect(self.source, None)
             self.assertEqual(["100"], page["failed_ids"])
             self.assertEqual("102", page["records"][0][1]["tweet_id"])
@@ -356,13 +356,13 @@ class AdapterTests(unittest.TestCase):
         def repeated(extr):
             extr._update_cursor("same")
             yield
-        with patch.object(twitter.TwitterWithRepliesExtractor, "tweets", repeated):
+        with patch.object(twitter.TwitterTweetsExtractor, "tweets", repeated):
             with self.assertRaisesRegex(adapter.AdapterError, "cursor_invalid"):
                 adapter.collect(self.source, "same")
         def invalid(extr):
             raise exception.AbortExtraction("Invalid cursor")
             yield
-        with patch.object(twitter.TwitterWithRepliesExtractor, "tweets", invalid):
+        with patch.object(twitter.TwitterTweetsExtractor, "tweets", invalid):
             with self.assertRaisesRegex(adapter.AdapterError, "cursor_invalid"):
                 adapter.collect(self.source, "expired")
 
@@ -375,7 +375,7 @@ class AdapterTests(unittest.TestCase):
                 pass
             return
             yield
-        with patch.object(twitter.TwitterWithRepliesExtractor, "tweets", tweets), patch.object(twitter.TwitterWithRepliesExtractor, "items", no_media):
+        with patch.object(twitter.TwitterTweetsExtractor, "tweets", tweets), patch.object(twitter.TwitterTweetsExtractor, "items", no_media):
             source = dict(self.source, cutoff="2026-10-02T00:00:00Z")
             page = adapter.collect(source, None)
             self.assertTrue(page["boundary"])
@@ -391,7 +391,7 @@ class AdapterTests(unittest.TestCase):
                 yield 2, "", {"tweet_id": raw["legacy"]["id_str"]}
 
         source = dict(self.source, cutoff="2026-10-02T00:00:00.123456789Z")
-        with patch.object(twitter.TwitterWithRepliesExtractor, "tweets", tweets), patch.object(twitter.TwitterWithRepliesExtractor, "items", conversion):
+        with patch.object(twitter.TwitterTweetsExtractor, "tweets", tweets), patch.object(twitter.TwitterTweetsExtractor, "items", conversion):
             page = adapter.collect(source, None)
             self.assertTrue(page["boundary"])
             self.assertEqual("100", page["records"][0][1]["tweet_id"])
@@ -445,7 +445,7 @@ class AdapterTests(unittest.TestCase):
         def tweets(ext):
             yield {"legacy":{"id_str":"100"}}
             ext._update_cursor("next")
-        with patch.object(twitter.TwitterWithRepliesExtractor,"tweets",tweets):
+        with patch.object(twitter.TwitterTweetsExtractor,"tweets",tweets):
             with self.assertRaisesRegex(adapter.AdapterError,"discovery_incomplete"):
                 adapter.collect(self.source,None)
 
@@ -454,7 +454,7 @@ class AdapterTests(unittest.TestCase):
             return {"data":{"timeline":{"instructions":[{"type":"TimelineAddEntries","entries":[{"entryId":"cursor-bottom-0","content":{"value":"same"}}]}]}}}
         def tweets(ext):
             return ext.api._pagination_tweets("fixture",{"count":100},path=("timeline",))
-        with patch.object(twitter.TwitterAPI,"_call",response),patch.object(twitter.TwitterWithRepliesExtractor,"tweets",tweets):
+        with patch.object(twitter.TwitterAPI,"_call",response),patch.object(twitter.TwitterTweetsExtractor,"tweets",tweets):
             with self.assertRaisesRegex(adapter.AdapterError,"cursor_invalid"):
                 adapter.collect(self.source,"same")
 
@@ -478,7 +478,7 @@ class AdapterTests(unittest.TestCase):
             self.assertTrue(endpoint.endswith("UserTweetsAndReplies"), endpoint)
             return data
         with patch.object(twitter.TwitterAPI, "_call", response), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "items", self.x_conversion):
+                patch.object(twitter.TwitterTweetsExtractor, "items", self.x_conversion):
             return adapter.collect(dict(self.source, cutoff="2026-10-03T00:00:00Z"), cursor)
 
     def test_bound_empty_repeat_yields_explicit_end_evidence(self):
@@ -579,8 +579,8 @@ class AdapterTests(unittest.TestCase):
             for raw in ext.tweets():
                 raise ValueError("earlier conversion error")
                 yield
-        with patch.object(twitter.TwitterWithRepliesExtractor, "tweets", tweets), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "items", conversion):
+        with patch.object(twitter.TwitterTweetsExtractor, "tweets", tweets), \
+                patch.object(twitter.TwitterTweetsExtractor, "items", conversion):
             with self.assertRaises(adapter.AdapterError) as caught:
                 adapter.collect(self.source, "previous")
         detail = caught.exception.result["diagnostic"]
@@ -592,7 +592,7 @@ class AdapterTests(unittest.TestCase):
             return {"data":{"timeline":{"instructions":[{"type":"TimelineAddEntries","entries":[{"entryId":"tweet-100","content":{"itemContent":{}}},{"entryId":"cursor-bottom-0","content":{"value":"next"}}]}]}}}
         def tweets(ext):
             return ext.api._pagination_tweets("fixture",{"count":100},path=("timeline",))
-        with patch.object(twitter.TwitterAPI,"_call",response),patch.object(twitter.TwitterWithRepliesExtractor,"tweets",tweets):
+        with patch.object(twitter.TwitterAPI,"_call",response),patch.object(twitter.TwitterTweetsExtractor,"tweets",tweets):
             with self.assertRaisesRegex(adapter.AdapterError,"discovery_incomplete"):
                 adapter.collect(self.source,None)
 
@@ -604,7 +604,7 @@ class AdapterTests(unittest.TestCase):
             entries = [] if current is None else [self.x_entry("200")]
             entries.append({"entryId":"cursor-bottom-0","content":{"value":"after-empty" if current is None else ""}})
             return self.x_response(entries)
-        with patch.object(twitter.TwitterAPI,"_call",response), patch.object(twitter.TwitterWithRepliesExtractor,"tweets",self.native_x_tweets), patch.object(twitter.TwitterWithRepliesExtractor,"items",self.x_conversion):
+        with patch.object(twitter.TwitterAPI,"_call",response), patch.object(twitter.TwitterTweetsExtractor,"tweets",self.native_x_tweets), patch.object(twitter.TwitterTweetsExtractor,"items",self.x_conversion):
             first=adapter.collect(self.source,None)
             self.assertFalse(first["terminal"])
             self.assertEqual("after-empty",first["next"])
@@ -626,7 +626,7 @@ class AdapterTests(unittest.TestCase):
                     entries=[{"entryId":prefix+"1","content":{"items":[bad,good]}},{"entryId":"cursor-bottom-0","content":{"value":"next"}}] if instruction=="TimelineAddEntries" else [bad,good,{"entryId":"cursor-bottom-0","content":{"value":"next"}}]
                     field="entries" if instruction=="TimelineAddEntries" else "moduleItems"
                     data={"data":{"timeline":{"instructions":[{"type":instruction,field:entries}]}}}
-                    with patch.object(twitter.TwitterAPI,"_call",return_value=data), patch.object(twitter.TwitterWithRepliesExtractor,"tweets",self.native_x_tweets), patch.object(twitter.TwitterWithRepliesExtractor,"items",self.x_conversion):
+                    with patch.object(twitter.TwitterAPI,"_call",return_value=data), patch.object(twitter.TwitterTweetsExtractor,"tweets",self.native_x_tweets), patch.object(twitter.TwitterTweetsExtractor,"items",self.x_conversion):
                         page=adapter.collect(self.source,None)
                         self.assertEqual(["100"],page["failed_ids"])
                         self.assertEqual(["200"],[r[1]["tweet_id"] for r in page["records"]])
@@ -635,7 +635,7 @@ class AdapterTests(unittest.TestCase):
     def test_native_x_unattributed_module_record_blocks_page_with_valid_sibling(self):
         bad={"entryId":"profile-conversation-1-tweet-100","item":{"itemContent":{"tweet_results":{"result":{"rest_id":"100"}}}}}
         entries=[{"entryId":"profile-conversation-1","content":{"items":[bad,self.x_entry("200",module=True)]}},{"entryId":"cursor-bottom-0","content":{"value":"next"}}]
-        with patch.object(twitter.TwitterAPI,"_call",return_value=self.x_response(entries)), patch.object(twitter.TwitterWithRepliesExtractor,"tweets",self.native_x_tweets), patch.object(twitter.TwitterWithRepliesExtractor,"items",self.x_conversion):
+        with patch.object(twitter.TwitterAPI,"_call",return_value=self.x_response(entries)), patch.object(twitter.TwitterTweetsExtractor,"tweets",self.native_x_tweets), patch.object(twitter.TwitterTweetsExtractor,"items",self.x_conversion):
             with self.assertRaisesRegex(adapter.AdapterError,"discovery_incomplete"):
                 adapter.collect(self.source,None)
 
@@ -648,7 +648,7 @@ class AdapterTests(unittest.TestCase):
                 good=self.x_entry("200",module=True)
                 good["entryId"]="module-item-200"
                 entries=[{"entryId":prefix+"1","content":{"items":[bad,good]}},{"entryId":"cursor-bottom-0","content":{"value":"next"}}]
-                with patch.object(twitter.TwitterAPI,"_call",return_value=self.x_response(entries)), patch.object(twitter.TwitterWithRepliesExtractor,"tweets",self.native_x_tweets), patch.object(twitter.TwitterWithRepliesExtractor,"items",self.x_conversion):
+                with patch.object(twitter.TwitterAPI,"_call",return_value=self.x_response(entries)), patch.object(twitter.TwitterTweetsExtractor,"tweets",self.native_x_tweets), patch.object(twitter.TwitterTweetsExtractor,"items",self.x_conversion):
                     page=adapter.collect(self.source,None)
                     self.assertEqual(["100"],page["failed_ids"])
                     self.assertEqual(["200"],[r[1]["tweet_id"] for r in page["records"]])
@@ -658,7 +658,7 @@ class AdapterTests(unittest.TestCase):
     def test_arbitrary_unattributed_module_child_cannot_advance(self):
         bad={"entryId":"module-item-100","item":{"itemContent":{"tweet_results":{"result":{"rest_id":"100"}}}}}
         entries=[{"entryId":"profile-conversation-1","content":{"items":[bad,self.x_entry("200",module=True)]}},{"entryId":"cursor-bottom-0","content":{"value":"next"}}]
-        with patch.object(twitter.TwitterAPI,"_call",return_value=self.x_response(entries)), patch.object(twitter.TwitterWithRepliesExtractor,"tweets",self.native_x_tweets), patch.object(twitter.TwitterWithRepliesExtractor,"items",self.x_conversion):
+        with patch.object(twitter.TwitterAPI,"_call",return_value=self.x_response(entries)), patch.object(twitter.TwitterTweetsExtractor,"tweets",self.native_x_tweets), patch.object(twitter.TwitterTweetsExtractor,"items",self.x_conversion):
             with self.assertRaisesRegex(adapter.AdapterError,"discovery_incomplete"):
                 adapter.collect(self.source,None)
 
@@ -688,9 +688,9 @@ class AdapterTests(unittest.TestCase):
         # Only the external page, login, and account lookup are replaced.
         # Native items(), filtering, media extraction and transformation run.
         with patch.object(twitter.TwitterAPI, "_call", return_value=self.x_response(entries)), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "tweets", self.native_x_tweets), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "login", lambda ext: None), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "metadata", lambda ext: {}):
+                patch.object(twitter.TwitterTweetsExtractor, "tweets", self.native_x_tweets), \
+                patch.object(twitter.TwitterTweetsExtractor, "login", lambda ext: None), \
+                patch.object(twitter.TwitterTweetsExtractor, "metadata", lambda ext: {}):
             return adapter.collect(dict(self.source, cutoff=cutoff), None)
 
     def test_native_unavailable_photo_cannot_silently_create_half_post(self):
@@ -726,8 +726,8 @@ class AdapterTests(unittest.TestCase):
     def collect_x_fixture(self, entries):
         entries = entries + [{"entryId": "cursor-bottom-0", "content": {"value": "next"}}]
         with patch.object(twitter.TwitterAPI, "_call", return_value=self.x_response(entries)), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "tweets", self.native_x_tweets), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "items", self.x_conversion):
+                patch.object(twitter.TwitterTweetsExtractor, "tweets", self.native_x_tweets), \
+                patch.object(twitter.TwitterTweetsExtractor, "items", self.x_conversion):
             return adapter.collect(dict(self.source, cutoff="2026-10-02T00:00:00Z"), None)
 
     def test_x_verified_old_owned_module_supplies_boundary_without_order_evidence(self):
@@ -811,8 +811,8 @@ class AdapterTests(unittest.TestCase):
         data = self.x_response([old, {"entryId": "cursor-bottom-0", "content": {"value": "next"}}])
         data["data"]["timeline"]["instructions"].insert(0, {"type": "TimelinePinEntry", "entry": pinned})
         with patch.object(twitter.TwitterAPI, "_call", return_value=data), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "tweets", self.native_x_tweets), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "items", self.x_conversion):
+                patch.object(twitter.TwitterTweetsExtractor, "tweets", self.native_x_tweets), \
+                patch.object(twitter.TwitterTweetsExtractor, "items", self.x_conversion):
             page = adapter.collect(dict(self.source, cutoff="2026-10-02T00:00:00Z"), None)
         self.assertTrue(page["boundary"])
 
@@ -842,7 +842,7 @@ class AdapterTests(unittest.TestCase):
         def tweets(ext):
             raise KeyError("unexpected upstream field legacy")
             yield
-        with patch.object(twitter.TwitterWithRepliesExtractor, "tweets", tweets):
+        with patch.object(twitter.TwitterTweetsExtractor, "tweets", tweets):
             with self.assertRaises(adapter.AdapterError) as caught:
                 adapter.collect(self.source, None)
         diagnostic = caught.exception.result.get("diagnostic", {})
@@ -936,8 +936,8 @@ class AdapterTests(unittest.TestCase):
                 yield 2, "", {"tweet_id": raw["rest_id"], "author": {"id": "42"}}
         entries = [self.x_entry("100"), self.x_entry("200"), {"entryId": "cursor-bottom-0", "content": {"value": "next"}}]
         with patch.object(twitter.TwitterAPI, "_call", return_value=self.x_response(entries)), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "tweets", self.native_x_tweets), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "items", conversion):
+                patch.object(twitter.TwitterTweetsExtractor, "tweets", self.native_x_tweets), \
+                patch.object(twitter.TwitterTweetsExtractor, "items", conversion):
             with self.assertRaisesRegex(adapter.AdapterError, "rate_limited") as caught:
                 adapter.collect(self.source, None)
         page = caught.exception.result
@@ -991,8 +991,8 @@ class AdapterTests(unittest.TestCase):
                         if raw["legacy"]["id_str"] == "200":
                             raise ValueError("bad metadata")
                         yield 2, "", {"tweet_id": raw["legacy"]["id_str"]}
-                with patch.object(twitter.TwitterWithRepliesExtractor, "tweets", tweets), \
-                        patch.object(twitter.TwitterWithRepliesExtractor, "items", conversion):
+                with patch.object(twitter.TwitterTweetsExtractor, "tweets", tweets), \
+                        patch.object(twitter.TwitterTweetsExtractor, "items", conversion):
                     with self.assertRaises(adapter.AdapterError) as caught:
                         adapter.collect(self.source, "previous")
                 page = getattr(caught.exception, "result", {})
@@ -1067,8 +1067,8 @@ class AdapterTests(unittest.TestCase):
         data = self.x_response([self.x_entry("100"), {"entryId": "cursor-bottom-0", "content": {"value": "next"}}])
         data["data"]["timeline"]["instructions"].insert(0, {"type": "TimelinePinEntry", "entry": self.x_entry("200")})
         with patch.object(twitter.TwitterAPI, "_call", return_value=data), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "tweets", self.native_x_tweets), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "items", self.x_conversion):
+                patch.object(twitter.TwitterTweetsExtractor, "tweets", self.native_x_tweets), \
+                patch.object(twitter.TwitterTweetsExtractor, "items", self.x_conversion):
             page = adapter.collect(dict(self.source, cutoff="2026-10-02T00:00:00Z"), None)
         self.assertEqual([], page["failed_ids"])
         self.assertEqual(["100"], [r[1]["tweet_id"] for r in page["records"]])
@@ -1165,7 +1165,7 @@ class AdapterTests(unittest.TestCase):
                 parent = {"entryId": "profile-conversation-1", "content": {"items": [child]}}
                 data = self.x_response([parent, {"entryId": "cursor-bottom-0", "content": {"value": ""}}])
                 with patch.object(twitter.TwitterAPI, "_call", return_value=data):
-                    ext = twitter.TwitterWithRepliesExtractor.from_url("https://x.com/synthetic/with_replies")
+                    ext = twitter.TwitterTweetsExtractor.from_url("https://x.com/synthetic/all")
                     ext.initialize()
                     raw = list(self.native_x_tweets(ext))
                 self.assertEqual(["200"], [tweet["rest_id"] for tweet in raw])
@@ -1229,8 +1229,8 @@ class AdapterTests(unittest.TestCase):
             for raw in ext.tweets():
                 raise adapter.AdapterError("rate_limited")
                 yield
-        with patch.object(twitter.TwitterWithRepliesExtractor, "tweets", tweets), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "items", conversion):
+        with patch.object(twitter.TwitterTweetsExtractor, "tweets", tweets), \
+                patch.object(twitter.TwitterTweetsExtractor, "items", conversion):
             try:
                 adapter.collect(self.source, None)
             except Exception as exc:
@@ -1307,8 +1307,8 @@ class AdapterTests(unittest.TestCase):
                 patch.object(config, "load", lambda *args, **kwargs: None), \
                 patch.object(adapter.sys, "argv", ["adapter", "not-read"]), \
                 patch.object(adapter.sys, "stdout", stdout), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "tweets", tweets), \
-                patch.object(twitter.TwitterWithRepliesExtractor, "items", conversion):
+                patch.object(twitter.TwitterTweetsExtractor, "tweets", tweets), \
+                patch.object(twitter.TwitterTweetsExtractor, "items", conversion):
             adapter.main()
         page = json.loads(stdout.getvalue())
         self.assertEqual("network_error", page["error"])

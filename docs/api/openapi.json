@@ -35953,6 +35953,10 @@
       "TypesetVersionImageDto": {
         "type": "object",
         "properties": {
+          "size": {
+            "type": "number",
+            "minimum": 0
+          },
           "supplementId": {
             "type": "string",
             "format": "uuid",
@@ -35988,6 +35992,7 @@
           }
         },
         "required": [
+          "size",
           "supplementId",
           "supplementPosition",
           "id",
@@ -36898,6 +36903,10 @@
       "TypesetDraftDto": {
         "type": "object",
         "properties": {
+          "size": {
+            "type": "number",
+            "minimum": 0
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -36929,6 +36938,7 @@
           }
         },
         "required": [
+          "size",
           "id",
           "workImageId",
           "participantId",

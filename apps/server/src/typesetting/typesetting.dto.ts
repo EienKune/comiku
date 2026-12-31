@@ -132,6 +132,7 @@ export class DeleteTypesetVersionDto extends ManageTypesetVersionDto {
 }
 
 export class TypesetVersionImageDto {
+  @ApiProperty({ type: Number, minimum: 0 }) size!: number;
   @ApiProperty({ type: String, format: "uuid", nullable: true }) supplementId!:
     string | null;
   @ApiProperty({ type: String, nullable: true }) supplementPosition!:

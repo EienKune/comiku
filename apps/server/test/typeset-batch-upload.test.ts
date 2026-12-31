@@ -79,13 +79,26 @@ test("typeset batch selection requires explicit container merges and treats name
       ),
     /100/,
   );
+  for (const [count, mib] of [
+    [30, 20],
+    [100, 5],
+    [64, 16],
+  ]) {
+    validateTypesetSelection(
+      Array.from({ length: count }, (_, index) => ({
+        ...image(`1-${index + 1}.png`, "a"),
+        size: mib * 1024 ** 2,
+      })),
+      true,
+    );
+  }
   assert.throws(
     () =>
       validateTypesetSelection(
-        [{ ...image("1-1.png", "a"), size: 251 * 1024 * 1024 }],
+        [{ ...image("1-1.png", "a"), size: 1024 ** 3 + 1 }],
         true,
       ),
-    /250/,
+    /1 GiB/,
   );
 });
 

@@ -6,6 +6,7 @@ are consumed only by server logging, never by public API error responses.
 import datetime
 import json
 import logging
+from pathlib import Path
 import re
 import sys
 import traceback
@@ -17,6 +18,11 @@ from gallery_dl.extractor.common import Extractor
 from gallery_dl.util import NullResponse
 from pixiv_paging import PixivPager
 from pixiv_caption import plain_caption
+
+
+def runtime_matches_pin():
+    pin = Path(__file__).with_name("requirements.txt").read_text(encoding="utf-8").strip()
+    return pin == "gallery-dl==" + version.__version__
 
 
 class AdapterError(Exception):
@@ -361,7 +367,7 @@ def install_pixiv_rate_limit_guard(ext):
 
 
 def collect(source, cursor):
-    if version.__version__ != "1.32.11":
+    if not runtime_matches_pin():
         raise AdapterError("runtime_unavailable")
     source_id = source["remote_id"]
     if not re.fullmatch(r"[0-9]+", source_id):
@@ -665,7 +671,8 @@ def collect(source, cursor):
             raise AdapterError("cursor_invalid")
         config.set(("extractor", "twitter"), "cursor", cursor or True)
         config.set(("extractor", "twitter"), "showreplies", False)
-        ext = twitter.TwitterWithRepliesExtractor.from_url("https://x.com/id:" + source_id + "/with_replies")
+        # /with_replies now returns replies only. /all keeps UserTweetsAndReplies.
+        ext = twitter.TwitterTweetsExtractor.from_url("https://x.com/id:" + source_id + "/all")
     elif source["platform"] == "pixiv":
         ext = pixiv.PixivArtworksExtractor.from_url("https://www.pixiv.net/users/" + source_id + "/artworks")
     else:
@@ -678,7 +685,7 @@ def collect(source, cursor):
         install_x_checks(ext)
     if is_x:
         def completed(next_cursor):
-            # 1.32.11 reports None on an empty page before examining its
+            # gallery-dl reports None on an empty page before examining its
             # nonempty bottom cursor. Keep the validated response cursor only
             # here, after the full native page has been consumed.
             next_cursor = next_cursor or response_cursor
@@ -757,7 +764,7 @@ def collect(source, cursor):
                 legacy.pop("quoted_by", None)
                 legacy.pop("quoted_by_id_str", None)
                 raw = dict(raw, legacy=legacy)
-            # Mirror gallery-dl 1.32.11's native exclusions before conversion
+            # Mirror gallery-dl's native exclusions before conversion
             # and coverage accounting. quoted_by marks expanded context;
             # quoted_status marks a quote referenced by an eligible post.
             if is_x and not eligible_x(legacy):
@@ -890,7 +897,7 @@ def collect(source, cursor):
 def collect_post(source, post_id):
     """Internal bounded single-post refresh; never accepts an arbitrary upstream URL."""
     source_id, platform = source.get("remote_id"), source.get("platform")
-    if (version.__version__ != "1.32.11" or platform not in ("x", "pixiv")
+    if (not runtime_matches_pin() or platform not in ("x", "pixiv")
             or not isinstance(source_id, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", source_id)
             or not isinstance(post_id, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", post_id)):
         raise AdapterError("source_unresolved")
@@ -1010,7 +1017,7 @@ def collect_post(source, post_id):
 def collect_profile(source):
     """Native info metadata only; never enumerate a user's timeline."""
     platform = source.get("platform")
-    if version.__version__ != "1.32.11" or platform not in ("x", "pixiv"):
+    if not runtime_matches_pin() or platform not in ("x", "pixiv"):
         raise AdapterError("runtime_unavailable")
     remote_id, handle = source.get("remote_id"), source.get("handle")
     if remote_id is not None or platform == "pixiv":

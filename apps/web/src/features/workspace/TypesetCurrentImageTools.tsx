@@ -1,3 +1,5 @@
+import type { components } from "@comiku/api-client";
+import { checkTypesetCapacity } from "./typeset-limits";
 import { TypesetComparePane, TypesetZoom } from "./TypesetCompareControls";
 import { workImageKey } from "./use-work-image-url";
 import { FilePickerButton } from "../../components/ImagePicker";
@@ -13,6 +15,7 @@ import { uploadTypesetFiles } from "./typeset-upload-transfer";
 export function TypesetCurrentImageTools({
   workId,
   versionId,
+  versionImages,
   imageId,
   workImageId,
   images,
@@ -21,6 +24,10 @@ export function TypesetCurrentImageTools({
 }: {
   workId: string;
   versionId: string;
+  versionImages: Pick<
+    components["schemas"]["TypesetVersionImageDto"],
+    "id" | "workImageId" | "size" | "supplementId"
+  >[];
   imageId: string;
   workImageId: string | null;
   images: { id: string; orderIndex: number }[];
@@ -68,20 +75,7 @@ export function TypesetCurrentImageTools({
     setSupplementPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [supplementFile]);
-  const versions = useQuery({
-    queryKey: ["single-supplement-identity", workId, versionId, revision],
-    queryFn: () =>
-      collaborationRequest<{
-        items: {
-          id: string;
-          images: { id: string; supplementId: string | null }[];
-        }[];
-      }>(`/api/works/${workId}/typeset/versions`),
-    enabled: canReplace,
-  });
-  const currentImage = versions.data?.items
-    .find((v) => v.id === versionId)
-    ?.images.find((i) => i.id === imageId);
+  const currentImage = versionImages.find((image) => image.id === imageId);
   useEffect(() => {
     setSourceId(workImageId ?? "");
     setFile(null);
@@ -110,6 +104,9 @@ export function TypesetCurrentImageTools({
     setBusy(true);
     setMessage("");
     try {
+      checkTypesetCapacity(versionImages, [
+        { draftId: imageId, size: file.size },
+      ]);
       const staged = await verified(file);
       await collaborationRequest(
         `/api/works/${workId}/typeset/versions/${versionId}/images/${imageId}/replace/from-session`,
@@ -159,6 +156,7 @@ export function TypesetCurrentImageTools({
           }),
         });
       else {
+        checkTypesetCapacity(versionImages, [{ size: supplementFile!.size }]);
         const staged = await verified(supplementFile!);
         await collaborationRequest(`${base}/from-session`, {
           method: "POST",

@@ -54,10 +54,8 @@ import type {
   TypesetVersionListDto,
 } from "./typesetting.dto.js";
 import { TypesetVersionUploadMode } from "./typesetting.dto.js";
-import {
-  prepareTypesetImages,
-  TYPESET_IMAGE_MAX_TOTAL_BYTES,
-} from "./typeset-image-upload.js";
+import { prepareTypesetImages } from "./typeset-image-upload.js";
+import { MAX_TYPESET_VERSION_BYTES } from "../workflow/page-limits.js";
 import type { ManualUploadFile } from "../candidates/manual-candidate-upload.js";
 import type { TypesetHandoffManifestDto } from "./typeset-batch.dto.js";
 import {
@@ -607,7 +605,10 @@ export class TypesettingService {
           orderBy: { versionNumber: "desc" },
           include: {
             uploadedBy: { select: { displayName: true } },
-            images: { orderBy: { orderIndex: "asc" } },
+            images: {
+              orderBy: { orderIndex: "asc" },
+              include: { fileObject: { select: { size: true } } },
+            },
           },
         },
       },
@@ -871,9 +872,9 @@ export class TypesettingService {
           );
           if (
             images.reduce((n, image) => n + image.size, 0) >
-            TYPESET_IMAGE_MAX_TOTAL_BYTES
+            MAX_TYPESET_VERSION_BYTES
           )
-            throw new BadRequestException("成图总大小超出限制");
+            throw new BadRequestException("完整成图不能超过 1 GiB");
           return images.map((image, index) => ({
             fileObjectId: image.fileObjectId,
             sourceName: image.sourceName,
@@ -1393,8 +1394,8 @@ export class TypesettingService {
           bytes + (image.id === imageId ? 0 : Number(image.fileObject.size)),
         0,
       );
-      if (keptSize + replacement.size > 250 * 1024 * 1024)
-        throw new ConflictException("完整成图不能超过250 MiB");
+      if (keptSize + replacement.size > MAX_TYPESET_VERSION_BYTES)
+        throw new ConflictException("完整成图不能超过 1 GiB");
       const latest = await tx.typesetImageVersion.aggregate({
         where: { workId },
         _max: { versionNumber: true },
@@ -1645,6 +1646,7 @@ export class TypesettingService {
         workImageId: string | null;
         supplementId: string | null;
         supplementPosition: string | null;
+        fileObject: { size: bigint };
         orderIndex: number;
         sourceName: string;
         width: number;
@@ -1672,6 +1674,7 @@ export class TypesettingService {
       purgeAfter: version.purgeAfter?.toISOString() ?? null,
       images: version.images.map((image) => ({
         id: image.id,
+        size: Number(image.fileObject.size),
         workImageId: image.workImageId,
         supplementId: image.supplementId,
         supplementPosition: image.supplementPosition,

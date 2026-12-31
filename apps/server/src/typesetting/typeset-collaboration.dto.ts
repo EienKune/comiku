@@ -106,6 +106,7 @@ export class TypesetCollaborationParticipantDto {
   user!: TypesetCollaborationUserDto;
 }
 export class TypesetDraftDto {
+  @ApiProperty({ type: Number, minimum: 0 }) size!: number;
   @ApiProperty({ type: String, format: "uuid" }) id!: string;
   @ApiProperty({ type: String, format: "uuid", nullable: true }) workImageId!:
     string | null;

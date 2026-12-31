@@ -88,6 +88,10 @@ test("explicit confirmation sends only reviewed claims and reuses the key after 
           response: new Response(null, { status: 200 }),
         }) as never,
     );
+  const series = ["work-series", "detail", "series"];
+  const contributions = ["contributions", "member"];
+  queryClient.setQueryData(series, {});
+  queryClient.setQueryData(contributions, {});
   const onSkipped = vi.fn();
   render(
     <SkipProofreadingButton workId="work-id" available onSkipped={onSkipped} />,
@@ -106,6 +110,8 @@ test("explicit confirmation sends only reviewed claims and reuses the key after 
   );
   fireEvent.click(screen.getByRole("button", { name: "取消认领并跳过校对" }));
   await waitFor(() => expect(onSkipped).toHaveBeenCalledOnce());
+  expect(queryClient.getQueryState(series)?.isInvalidated).toBe(true);
+  expect(queryClient.getQueryState(contributions)?.isInvalidated).toBe(true);
   const calls = post.mock.calls as unknown as [string, { body: unknown }][];
   const first = calls[0][1].body as {
     expectedRevision: number;

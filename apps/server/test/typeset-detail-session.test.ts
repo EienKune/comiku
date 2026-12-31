@@ -101,6 +101,24 @@ test("binds an extracted actor-owned session without storing images again and re
   );
   assert.equal(f.creates, 1);
 });
+test("binds long works through 1 GiB and rejects oversized sessions before adoption", async () => {
+  const f = fixture();
+  const file = f.session.files[0];
+  const template = file.images[0];
+  file.images = Array.from({ length: 64 }, (_, index) => ({
+    ...template,
+    id: String(index),
+    fileObject: { ...template.fileObject, size: 16n * 1024n ** 2n },
+  }));
+  const preview = await f.service.previewSession("actor", "work", f.input);
+  assert.equal(preview.images.length, 64);
+  file.images[0].fileObject.size += 1n;
+  await assert.rejects(
+    f.service.previewSession("actor", "work", f.input),
+    /1 GiB/,
+  );
+});
+
 test("rejects another actor's session and pending or partially failed extraction", async () => {
   const f = fixture();
   await assert.rejects(f.service.previewSession("other", "work", f.input));

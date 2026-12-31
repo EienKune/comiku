@@ -1,5 +1,8 @@
 import { restoreRemainingSubmission } from "../works/page-ownership.js";
-import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
+import {
+  MAX_WORK_PAGES,
+  MAX_TYPESET_VERSION_BYTES,
+} from "../workflow/page-limits.js";
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -74,6 +77,7 @@ export class TypesetCollaborationService {
         sourceName: true,
         revision: true,
         submittedRevision: true,
+        fileObject: { select: { size: true } },
       },
     });
     return {
@@ -84,7 +88,10 @@ export class TypesetCollaborationService {
         assignment: assignments.find((a) => a.workImageId === page.id) ?? null,
       })),
       participants,
-      drafts,
+      drafts: drafts.map(({ fileObject, ...draft }) => ({
+        ...draft,
+        size: Number(fileObject.size),
+      })),
     };
   }
 
@@ -265,10 +272,10 @@ export class TypesetCollaborationService {
         !images.length ||
         images.length > MAX_WORK_PAGES ||
         images.reduce((sum, image) => sum + Number(image.fileObject.size), 0) >
-          250 * 1024 * 1024
+          MAX_TYPESET_VERSION_BYTES
       )
         throw new BadRequestException(
-          `单作品须包含 1–${MAX_WORK_PAGES} 张成图且总量不超过 250 MiB`,
+          `单作品须包含 1–${MAX_WORK_PAGES} 张成图且总量不超过 1 GiB`,
         );
       for (const image of images) {
         if (
@@ -434,7 +441,10 @@ export class TypesetCollaborationService {
         !assignments.some((a) => a.participantId === participant.id)
       )
         throw new ForbiddenException("至少认领一张原稿页才可添加成图");
-      const current = await tx.workTypesetDraft.findMany({ where: { workId } });
+      const current = await tx.workTypesetDraft.findMany({
+        where: { workId },
+        include: { fileObject: { select: { size: true } } },
+      });
       const pageMappings = input.mappings.filter((m) => m.position === "page");
       if (
         pageMappings.some((m) => !m.workImageId) ||
@@ -464,6 +474,12 @@ export class TypesetCollaborationService {
         },
         include: { fileObject: true },
       });
+      const incomingBytes = stagedImages.reduce(
+        (sum, image) => sum + Number(image.fileObject.size),
+        0,
+      );
+      if (incomingBytes > MAX_TYPESET_VERSION_BYTES)
+        throw new BadRequestException("本次成图不能超过 1 GiB");
       const incoming = new Map(stagedImages.map((i) => [i.id, i]));
       const pagesById = new Map(allPages.map((p) => [p.id, p]));
       if (work.collaborationMode === "single") {
@@ -647,6 +663,15 @@ export class TypesetCollaborationService {
       if (current.length + additions.length > MAX_WORK_PAGES)
         throw new ConflictException(
           `完整成图集合不能超过 ${MAX_WORK_PAGES} 张`,
+        );
+      const retainedBytes = current.reduce(
+        (sum, draft) =>
+          replaced.has(draft.id) ? sum : sum + Number(draft.fileObject.size),
+        0,
+      );
+      if (retainedBytes + incomingBytes > MAX_TYPESET_VERSION_BYTES)
+        throw new ConflictException(
+          "完整成图不能超过 1 GiB，请检查已保存的页面和补充图",
         );
       if (additions.length)
         await tx.workTypesetDraft.createMany({ data: additions });
