@@ -1,5 +1,7 @@
+import "reflect-metadata";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { json } from "node:stream/consumers";
 import { createServer, type RequestListener } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { createSign, generateKeyPairSync } from "node:crypto";
@@ -7,6 +9,13 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Test } from "@nestjs/testing";
+import { BirthdayDataAdapter } from "../src/birthdays/birthday-data.adapter.js";
+import { BirthdaysModule } from "../src/birthdays/birthdays.module.js";
+import { EnvironmentModule } from "../src/config/environment.module.js";
+import { parseEnvironment } from "../src/config/environment.js";
+import { PrismaService } from "../src/database/prisma.service.js";
+import { NotificationsModule } from "../src/notifications/notifications.module.js";
 import {
   NotificationConnectionRegistry,
   normalizeNotificationIp,
@@ -97,6 +106,98 @@ test("manifest isolates broken config, keeps safe administration readable while 
     missing.configurationError,
     "notification_configuration_unavailable",
   );
+});
+
+test("the configured birthday source alone supplies notification media", async (t) => {
+  const environment = parseEnvironment({
+    NODE_ENV: "test",
+    DATABASE_URL: "postgresql://synthetic:synthetic@127.0.0.1:1/synthetic_test",
+    BIRTHDAYS_ENABLED: "true",
+  });
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("unexpected provider request");
+  });
+  const messages: unknown[] = [];
+  const bytes = Buffer.from([255, 216, 255, 217]);
+  const snapshot = {
+    kind: "birthday_digest",
+    count: 1,
+    people: [{ key: "other:alice" }],
+  };
+  // A queued snapshot can still contain the previous source's private fields.
+  const previous = { ...snapshot, people: [{ originalEntryId: 123 }] };
+  const source = {
+    enabled: true,
+    calls: [] as unknown[],
+    async renderReminderAvatars(value: unknown, signal: AbortSignal) {
+      signal.throwIfAborted();
+      this.calls.push(value);
+      return bytes;
+    },
+  };
+  await withServer(
+    async (req, res) => {
+      messages.push(((await json(req)) as { message: unknown }).message);
+      res.end(
+        JSON.stringify({ status: "ok", retcode: 0, data: { message_id: 1 } }),
+      );
+    },
+    async (endpoint) => {
+      const connection = {
+        ...registry(endpoint).get("test")!,
+        birthdayAvatars: true,
+      };
+      for (const adapter of [
+        source,
+        { enabled: true },
+        { ...source, enabled: false },
+      ]) {
+        const module = await Test.createTestingModule({
+          imports: [
+            EnvironmentModule.forRoot(environment),
+            BirthdaysModule,
+            NotificationsModule,
+          ],
+        })
+          .overrideProvider(PrismaService)
+          .useValue({})
+          .overrideProvider(BirthdayDataAdapter)
+          .useValue(adapter)
+          .compile();
+        try {
+          assert.deepEqual(module.get(BirthdayDataAdapter, { each: true }), [
+            adapter,
+          ]);
+          assert.equal(
+            module.get(NotificationConnectionRegistry, { each: true }).length,
+            1,
+          );
+          const transport = module.get(OneBotHttpAdapter);
+          const frozen = adapter === source ? snapshot : previous;
+          const result = await transport.send(
+            connection,
+            "123",
+            "Alice",
+            undefined,
+            null,
+            "standard",
+            frozen,
+          );
+          assert.equal(result.status, "accepted");
+        } finally {
+          await module.close();
+        }
+      }
+    },
+  );
+  const text = { type: "text", data: { text: "Alice" } };
+  const image = {
+    type: "image",
+    data: { file: "base64://" + bytes.toString("base64") },
+  };
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.deepEqual(source.calls, [snapshot]);
+  assert.deepEqual(messages, [[text, image], [text], [text]]);
 });
 
 test("birthday images are opt-in, bounded, and never accepted as frozen message segments", async () => {

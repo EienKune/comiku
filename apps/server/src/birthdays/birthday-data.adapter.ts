@@ -51,4 +51,12 @@ export abstract class BirthdayDataAdapter {
     targetDate: string,
     now: Date,
   ): Promise<BirthdayReminderPublication | null>;
+  /** Optional send-time JPEG in frozen name order. Validate the persisted
+   * snapshot locally; return null for unsupported identities or missing media.
+   * Rendering runs outside the publication transaction and must honor cancellation.
+   */
+  renderReminderAvatars?(
+    snapshot: unknown,
+    signal: AbortSignal,
+  ): Promise<Buffer | null>;
 }
