@@ -22,6 +22,7 @@ import { birthdayCalendar } from "../../birthday-calendar.js";
 import { isBirthdayIdentityStatus } from "./providers/schaledb.js";
 import { combineBirthdayCatalog } from "./providers/combined.js";
 import { BirthdaySupplement } from "./birthday-supplement.js";
+import { birthdayAvatarStrip } from "./birthday-avatars.js";
 import {
   BIRTHDAY_RETRY_MS,
   BIRTHDAY_SCOPE,
@@ -219,6 +220,11 @@ export class BaBirthdayDataAdapter extends BirthdayDataAdapter {
       (tx) => this.publishCombined(tx),
       (tx) => this.lockCombined(tx),
     );
+  }
+
+  async renderReminderAvatars(snapshot: unknown, signal: AbortSignal) {
+    if (!this.enabled) return null;
+    return birthdayAvatarStrip(snapshot, signal);
   }
 
   scheduleSupplement(now = new Date()) {

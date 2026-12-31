@@ -285,6 +285,45 @@ function syntheticFetch(secondBirthday = "11/11"): typeof fetch {
   };
 }
 
+test("the BA adapter resolves frozen avatars only when enabled", async (t) => {
+  const { default: sharp } = await import("sharp");
+  const icon = await sharp({
+    create: { width: 8, height: 8, channels: 3, background: "red" },
+  })
+    .webp()
+    .toBuffer();
+  const fetch = t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(new Uint8Array(icon), {
+        headers: { "content-type": "image/webp" },
+      }),
+  );
+  const snapshot = {
+    kind: "birthday_digest",
+    count: 1,
+    people: [{ originalEntryId: 123 }],
+  };
+  const signal = new AbortController().signal;
+  assert.equal(
+    await fixture(false).service.renderReminderAvatars(snapshot, signal),
+    null,
+  );
+  assert.equal(fetch.mock.callCount(), 0);
+  const jpeg = await fixture(true).service.renderReminderAvatars(
+    snapshot,
+    signal,
+  );
+  assert.ok(jpeg);
+  assert.equal((await sharp(jpeg).metadata()).format, "jpeg");
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(
+    fetch.mock.calls[0]!.arguments[0],
+    "https://schaledb.com/images/student/icon/123.webp",
+  );
+});
+
 test("disabled birthday feature performs no database, queue or network work", async (t) => {
   const f = fixture(false);
   t.mock.method(globalThis, "fetch", async () => {

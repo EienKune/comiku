@@ -1,8 +1,9 @@
 import { Inject, Module, type OnModuleDestroy } from "@nestjs/common";
-import { ENVIRONMENT, type Environment } from "../config/environment.js";
+import { BirthdayDataAdapter } from "../birthdays/birthday-data.adapter.js";
+import { BirthdaysModule } from "../birthdays/birthdays.module.js";
 import { DatabaseModule } from "../database/database.module.js";
 import { JobsModule } from "../jobs/jobs.module.js";
-import { NotificationConnectionRegistry } from "./notification-connections.js";
+import { NotificationConnectionsModule } from "./notification-connections.module.js";
 import { NotificationPublisherService } from "./notification-publisher.service.js";
 import { NotificationRuntimeService } from "./notification-runtime.service.js";
 import { NotificationStatusService } from "./notification-status.service.js";
@@ -10,27 +11,10 @@ import { NotificationWorkEventBridgeService } from "./notification-work-event-br
 import { NotificationsController } from "./notifications.controller.js";
 import { NotificationsService } from "./notifications.service.js";
 import { OneBotHttpAdapter } from "./onebot-http.adapter.js";
-import { birthdayAvatarStrip } from "../birthdays/adapters/ba/birthday-avatars.js";
 import { WorkRemindersService } from "../work-reminders/work-reminders.service.js";
 import { WorkRemindersController } from "../work-reminders/work-reminders.controller.js";
 
-// Explicit environment injection keeps offline OpenAPI exports and synthetic
-// application construction independent from the machine's private bot config.
-export const notificationConnectionProvider = {
-  provide: NotificationConnectionRegistry,
-  inject: [ENVIRONMENT],
-  useFactory: (environment: Environment) =>
-    new NotificationConnectionRegistry({
-      env: environment.notifications
-        ? {
-            ...process.env,
-            NOTIFICATIONS_ENABLED: String(environment.notifications.enabled),
-            NOTIFICATION_CONNECTIONS_FILE:
-              environment.notifications.connectionsFile,
-          }
-        : {},
-    }),
-};
+export { notificationConnectionProvider } from "./notification-connections.module.js";
 
 class NotificationTransportLifecycle implements OnModuleDestroy {
   constructor(
@@ -42,13 +26,23 @@ class NotificationTransportLifecycle implements OnModuleDestroy {
 }
 
 @Module({
-  imports: [DatabaseModule, JobsModule],
+  imports: [
+    DatabaseModule,
+    JobsModule,
+    NotificationConnectionsModule,
+    BirthdaysModule,
+  ],
   controllers: [NotificationsController, WorkRemindersController],
   providers: [
-    notificationConnectionProvider,
     {
       provide: OneBotHttpAdapter,
-      useFactory: () => new OneBotHttpAdapter({ birthdayAvatarStrip }),
+      inject: [BirthdayDataAdapter],
+      useFactory: (source: BirthdayDataAdapter) =>
+        new OneBotHttpAdapter({
+          birthdayAvatarStrip: source.enabled
+            ? source.renderReminderAvatars?.bind(source)
+            : undefined,
+        }),
     },
     NotificationTransportLifecycle,
     NotificationPublisherService,
@@ -61,7 +55,7 @@ class NotificationTransportLifecycle implements OnModuleDestroy {
   exports: [
     NotificationPublisherService,
     NotificationRuntimeService,
-    NotificationConnectionRegistry,
+    NotificationConnectionsModule,
     WorkRemindersService,
   ],
 })
