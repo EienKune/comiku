@@ -148,8 +148,17 @@ test(
       data: { sourceAcceptAfter: before },
     });
     const sent: string[] = [];
+    const birthdaySnapshots: unknown[] = [];
     const adapter = {
-      async send(_connection: unknown, _group: string, text: string) {
+      async send(
+        _connection: unknown,
+        _group: string,
+        text: string,
+        _signal: unknown,
+        segments: unknown,
+        policy: unknown,
+        snapshot: unknown,
+      ) {
         // The synthetic transport runs after every birthday policy/send lock commits.
         await db.$transaction(async (tx) => {
           await tx.$queryRaw`SELECT id FROM birthday_settings WHERE id = 'global' FOR UPDATE NOWAIT`;
@@ -157,6 +166,9 @@ test(
           await tx.$queryRaw`SELECT id FROM notification_deliveries WHERE channel_id = ${channel.id}::uuid AND status = 'sending' FOR UPDATE NOWAIT`;
         });
         sent.push(text);
+        assert.equal(segments, null);
+        assert.equal(policy, "standard");
+        birthdaySnapshots.push(snapshot);
         return {
           status: "accepted" as const,
           providerMessageId: `fixture-${sent.length}`,
@@ -552,6 +564,14 @@ test(
           }
           assert.equal(sent.length, 2);
           assert.ok(sent.every((text) => text.includes("冻结祝福")));
+          assert.deepEqual(
+            new Set(birthdaySnapshots),
+            new Set(
+              rows
+                .filter((row) => row.id !== unknown.id)
+                .map((row) => row.event.snapshot),
+            ),
+          );
           await new BirthdayReminderService(
             db,
             registry,

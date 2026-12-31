@@ -671,12 +671,13 @@ export class BaBirthdayDataAdapter extends BirthdayDataAdapter {
     });
     const people = eligible
       .map(({ person }) => person)
-      .map(({ key, name, month, day, originalEntryId }) => ({
+      .map(({ key, name, month, day, originalEntryId, avatarUrl }) => ({
         key,
         name,
         month: month!,
         day: day!,
         originalEntryId,
+        ...(avatarUrl && { avatarUrl }),
       }))
       .sort((a, b) => a.key.localeCompare(b.key));
     if (!people.length) return null;
