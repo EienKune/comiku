@@ -624,6 +624,9 @@ export class NotificationRuntimeService implements OnModuleInit {
         signal,
         preparation.row.messageSegments,
         preparation.messagePolicy,
+        notificationResourceKind(preparation.row.event) === "birthday_digest"
+          ? preparation.row.event.snapshot
+          : undefined,
       );
     } catch {
       result = {

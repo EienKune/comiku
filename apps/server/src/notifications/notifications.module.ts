@@ -10,6 +10,7 @@ import { NotificationWorkEventBridgeService } from "./notification-work-event-br
 import { NotificationsController } from "./notifications.controller.js";
 import { NotificationsService } from "./notifications.service.js";
 import { OneBotHttpAdapter } from "./onebot-http.adapter.js";
+import { birthdayAvatarStrip } from "../birthdays/adapters/ba/birthday-avatars.js";
 import { WorkRemindersService } from "../work-reminders/work-reminders.service.js";
 import { WorkRemindersController } from "../work-reminders/work-reminders.controller.js";
 
@@ -45,7 +46,10 @@ class NotificationTransportLifecycle implements OnModuleDestroy {
   controllers: [NotificationsController, WorkRemindersController],
   providers: [
     notificationConnectionProvider,
-    OneBotHttpAdapter,
+    {
+      provide: OneBotHttpAdapter,
+      useFactory: () => new OneBotHttpAdapter({ birthdayAvatarStrip }),
+    },
     NotificationTransportLifecycle,
     NotificationPublisherService,
     NotificationWorkEventBridgeService,

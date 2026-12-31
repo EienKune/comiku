@@ -23,13 +23,19 @@ import { safeNotificationSendDiagnostics } from "./notification-diagnostics.js";
 export interface OneBotHttpAdapterOptions {
   lookup?: (hostname: string) => Promise<LookupAddress[]>;
   timeoutMs?: number;
+  birthdayAvatarStrip?: (
+    snapshot: unknown,
+    signal: AbortSignal,
+  ) => Promise<Buffer | null>;
 }
 
 export class OneBotHttpAdapter {
   private readonly agents = new Map<string, HttpAgent | HttpsAgent>();
   private readonly lookup: (hostname: string) => Promise<LookupAddress[]>;
   private readonly timeoutMs: number;
+  private readonly avatars?: OneBotHttpAdapterOptions["birthdayAvatarStrip"];
   constructor(options: OneBotHttpAdapterOptions = {}) {
+    this.avatars = options.birthdayAvatarStrip;
     this.lookup =
       options.lookup ??
       ((hostname) => dnsLookup(hostname, { all: true, verbatim: true }));
@@ -44,6 +50,7 @@ export class OneBotHttpAdapter {
     signal?: AbortSignal,
     frozenSegments?: unknown,
     policy: NotificationMessagePolicy = "standard",
+    birthdaySnapshot?: unknown,
   ): Promise<NotificationSendResult> {
     const segments =
       frozenSegments == null
@@ -80,11 +87,12 @@ export class OneBotHttpAdapter {
           sendBoundaryCrossed: false,
         };
     }
-    const payload = JSON.stringify({
+    const body = {
       group_id: groupId,
       message: segments,
       auto_escape: true,
-    });
+    };
+    let payload = JSON.stringify(body);
     if (Buffer.byteLength(payload) > NOTIFICATION_MESSAGE_PAYLOAD_MAX_BYTES)
       return {
         status: "failed",
@@ -95,6 +103,7 @@ export class OneBotHttpAdapter {
     const abort = () => controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) controller.abort();
+    const deadline = performance.now() + this.timeoutMs;
     const timer = setTimeout(abort, this.timeoutMs);
     let boundary = false;
     let checkingReadiness = true;
@@ -348,6 +357,54 @@ export class OneBotHttpAdapter {
       // It shares the validated DNS pin, bounded pool and total deadline with the send.
       const readiness = await requestAction("/get_status", "{}");
       if (readiness.status !== "accepted") return readiness;
+      // Only internally rendered birthdays may carry a picture. Never accept
+      // an image or a URL from the general-purpose frozen segment list.
+      if (
+        connection.birthdayAvatars &&
+        this.avatars &&
+        birthdaySnapshot != null &&
+        frozenSegments == null &&
+        policy === "standard" &&
+        !controller.signal.aborted
+      ) {
+        const budget = Math.min(
+          1600,
+          Math.floor(deadline - performance.now() - 2600),
+        );
+        if (budget > 0) {
+          const signal = AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(budget),
+          ]);
+          try {
+            const jpeg = await Promise.race([
+              this.avatars(birthdaySnapshot, signal),
+              new Promise<null>((resolve) =>
+                signal.addEventListener("abort", () => resolve(null), {
+                  once: true,
+                }),
+              ),
+            ]);
+            if (jpeg?.length && jpeg.length <= 128 * 1024 && !signal.aborted) {
+              const image = {
+                type: "image",
+                data: { file: "base64://" + jpeg.toString("base64") },
+              };
+              const enriched = JSON.stringify({
+                ...body,
+                message: [...segments, image],
+              });
+              if (
+                Buffer.byteLength(enriched) <=
+                NOTIFICATION_MESSAGE_PAYLOAD_MAX_BYTES
+              )
+                payload = enriched;
+            }
+          } catch {
+            // Text is the complete reminder. Fall back only before the send boundary.
+          }
+        }
+      }
       if (controller.signal.aborted)
         return fail("retryable", "notification_request_not_sent");
       checkingReadiness = false;

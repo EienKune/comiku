@@ -99,6 +99,137 @@ test("manifest isolates broken config, keeps safe administration readable while 
   );
 });
 
+test("birthday images are opt-in, bounded, and never accepted as frozen message segments", async () => {
+  const bodies: { message: unknown[] }[] = [];
+  let renders = 0;
+  await withServer(
+    (req, res) => {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        bodies.push(JSON.parse(body));
+        res.end(
+          JSON.stringify({ status: "ok", retcode: 0, data: { message_id: 1 } }),
+        );
+      });
+    },
+    async (endpoint) => {
+      const make = (birthdayAvatars: unknown) =>
+        new NotificationConnectionRegistry({
+          env: { TEST_BOT_TOKEN: secret },
+          manifest: [{ ...entry(endpoint), birthdayAvatars }],
+        }).get("test");
+      const connection = make(true)!;
+      assert.ok(connection.birthdayAvatars);
+      assert.equal(make("true"), undefined);
+      assert.notEqual(make(false)?.fingerprint, connection.fingerprint);
+      assert.equal(
+        make(false)?.fingerprint,
+        registry(endpoint).get("test")?.fingerprint,
+      );
+      const snapshot = { kind: "birthday_digest" };
+      const bytes = Buffer.from([255, 216, 255, 217]);
+      const image = {
+        type: "image",
+        data: { file: "base64://" + bytes.toString("base64") },
+      };
+      const text = { type: "text", data: { text: "hello" } };
+      const adapter = new OneBotHttpAdapter({
+        birthdayAvatarStrip: async (value) => {
+          assert.equal(value, snapshot);
+          renders++;
+          if (renders === 2) throw Error("offline");
+          if (renders === 3) return Buffer.alloc(130 * 1024);
+          return bytes;
+        },
+      });
+      try {
+        const send = (on: boolean) =>
+          adapter.send(
+            make(on)!,
+            "123",
+            "hello",
+            undefined,
+            null,
+            "standard",
+            snapshot,
+          );
+        assert.equal((await send(false)).status, "accepted");
+        assert.equal(
+          (await adapter.send(connection, "123", "hello")).status,
+          "accepted",
+        );
+        assert.equal(
+          (
+            await adapter.send(connection, "123", "hello", undefined, [
+              text,
+              image,
+            ])
+          ).status,
+          "failed",
+        );
+        for (let i = 0; i < 3; i++)
+          assert.equal((await send(true)).status, "accepted");
+        assert.equal(renders, 3);
+        assert.deepEqual(
+          bodies.map((v) => v.message),
+          [[text], [text], [text, image], [text], [text]],
+        );
+      } finally {
+        adapter.close();
+      }
+    },
+  );
+});
+
+test("slow birthday image falls back before sending, never retries a lost receipt", async () => {
+  let sends = 0;
+  await withServer(
+    (req, res) => {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        sends++;
+        assert.deepEqual(JSON.parse(body).message, [
+          { type: "text", data: { text: "完整名单" } },
+        ]);
+        res.destroy();
+      });
+    },
+    async (endpoint) => {
+      let expired = false;
+      const adapter = new OneBotHttpAdapter({
+        birthdayAvatarStrip: async (_snapshot, signal) => {
+          signal.addEventListener("abort", () => {
+            expired = true;
+          });
+          return new Promise<null>(() => {});
+        },
+      });
+      try {
+        const result = await adapter.send(
+          { ...registry(endpoint).get("test")!, birthdayAvatars: true },
+          "123",
+          "完整名单",
+          undefined,
+          null,
+          "standard",
+          {},
+        );
+        assert.equal(result.status, "unknown");
+        assert.equal(expired, true);
+        assert.equal(sends, 1);
+      } finally {
+        adapter.close();
+      }
+    },
+  );
+});
+
 test("adapter pins destination and sends text segments with bearer token, reusing bounded pool", async () => {
   const bodies: unknown[] = [];
   const sockets = new Set<unknown>();

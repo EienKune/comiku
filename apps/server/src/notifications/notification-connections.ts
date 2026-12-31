@@ -151,6 +151,8 @@ export class NotificationConnectionRegistry {
   ): ValidatedNotificationConnection {
     if (
       (raw.adapter != null && raw.adapter !== "onebot-http") ||
+      (raw.birthdayAvatars !== undefined &&
+        typeof raw.birthdayAvatars !== "boolean") ||
       typeof raw.endpoint !== "string" ||
       raw.endpoint.length > 2048 ||
       typeof raw.tokenEnv !== "string" ||
@@ -190,6 +192,8 @@ export class NotificationConnectionRegistry {
     if (!token || token.length > 8192 || /[^\x21-\x7e]/.test(token))
       throw invalid();
     const canonical = endpoint.origin;
+    // Keep fingerprints of existing text-only connections stable.
+    const media = raw.birthdayAvatars === true ? { birthdayAvatars: true } : {};
     const fingerprint = createHash("sha256")
       .update(
         JSON.stringify({
@@ -197,6 +201,7 @@ export class NotificationConnectionRegistry {
           endpoint: canonical,
           token,
           allowedIps,
+          ...media,
         }),
       )
       .digest("hex");
@@ -207,6 +212,7 @@ export class NotificationConnectionRegistry {
       endpoint: canonical,
       token,
       allowedIps: Object.freeze(allowedIps),
+      ...media,
       fingerprint,
     };
   }
