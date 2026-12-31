@@ -1,3 +1,4 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import { toSourceAccountSummary } from "../authors/source-account-summary.js";
 import { assertSourceFilterAccount } from "../source-identity/source-filter.js";
 import {
@@ -1273,7 +1274,7 @@ export class CandidatesService {
       item.mediaIds !== undefined &&
       (!Array.isArray(item.mediaIds) ||
         item.mediaIds.length < 1 ||
-        item.mediaIds.length > 1000 ||
+        item.mediaIds.length > MAX_WORK_PAGES ||
         new Set(item.mediaIds).size !== item.mediaIds.length)
     )
       throw new ConflictException("请选择不重复的有效图片");

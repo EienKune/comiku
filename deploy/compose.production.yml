@@ -26,6 +26,7 @@ x-app: &app
     COMIKU_RELEASE: "${IMAGE_TAG}"
     TRUSTED_PROXY_CIDRS: 172.30.0.2/32
     NODE_OPTIONS: --max-old-space-size=384
+    COMIKU_EXPORT_DIR: /var/lib/comiku/exports
   depends_on:
     postgres: { condition: service_healthy }
     migrate: { condition: service_completed_successfully }
@@ -93,6 +94,7 @@ services:
   api:
     <<: *app
     networks: { edge: { ipv4_address: 172.30.0.3 }, database: {} }
+    volumes: [comiku_exports:/var/lib/comiku/exports]
     mem_limit: 768m
     cpus: 0.75
     tmpfs: ["/tmp:rw,noexec,nosuid,size=256m,uid=1000,gid=1000"]
@@ -111,6 +113,7 @@ services:
       NODE_OPTIONS: --max-old-space-size=512
       WORKER_HEALTH_FILE: /tmp/comiku-worker-health.json
     networks: [database, outbound]
+    volumes: [comiku_exports:/var/lib/comiku/exports]
     mem_limit: 1280m
     cpus: 1.0
     tmpfs: ["/tmp:rw,noexec,nosuid,size=384m,uid=1000,gid=1000"]
@@ -203,6 +206,7 @@ networks:
 
 volumes:
   postgres_data: {}
+  comiku_exports: {}
   caddy_data: {}
   caddy_config: {}
 

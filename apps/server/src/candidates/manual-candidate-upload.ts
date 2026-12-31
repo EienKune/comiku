@@ -89,6 +89,7 @@ function isZip(file: ManualUploadFile): boolean {
 
 export function prepareManualUpload(
   file: ManualUploadFile,
+  maxImages = MANUAL_UPLOAD_MAX_IMAGES_PER_GROUP,
 ): PreparedManualGroup {
   if (!isZip(file)) {
     return {
@@ -138,8 +139,8 @@ export function prepareManualUpload(
         }
         imageCount += 1;
         expanded += entry.originalSize;
-        if (imageCount > MANUAL_UPLOAD_MAX_IMAGES_PER_GROUP) {
-          throw new Error("每个图组最多包含 100 张图片");
+        if (imageCount > maxImages) {
+          throw new Error(`每个图组最多包含 ${maxImages} 张图片`);
         }
         if (entry.originalSize > MANUAL_UPLOAD_MAX_FILE_BYTES) {
           throw new Error("ZIP 内单张图片不能超过 25 MiB");

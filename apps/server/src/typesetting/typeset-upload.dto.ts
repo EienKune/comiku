@@ -1,3 +1,4 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import { Type } from "class-transformer";
 import {
   ArrayMaxSize,
@@ -136,19 +137,23 @@ export class TypesetUploadGroupInputDto {
     format: "uuid",
     isArray: true,
     minItems: 1,
-    maxItems: 100,
+    maxItems: MAX_WORK_PAGES,
   })
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(MAX_WORK_PAGES)
   @ArrayUnique()
   @IsUUID(undefined, { each: true })
   imageIds!: string[];
-  @ApiPropertyOptional({ type: TypesetBatchPageMappingDto, isArray: true })
+  @ApiPropertyOptional({
+    type: TypesetBatchPageMappingDto,
+    isArray: true,
+    maxItems: MAX_WORK_PAGES,
+  })
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(MAX_WORK_PAGES)
   @ValidateNested({ each: true })
   @Type(() => TypesetBatchPageMappingDto)
   pageMappings?: TypesetBatchPageMappingDto[];

@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -25,6 +25,15 @@ vi.mock("./transfers-api", async (original) => ({
 vi.mock("./TypesetCollaborationPanel", () => ({
   TypesetCollaborationPanel: () => <section aria-label="成图协作" />,
 }));
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute("open");
+  };
+});
+
 const actor = {
   id: "self",
   username: "member",
@@ -54,6 +63,7 @@ function fixture(joined: boolean): Work {
     priority: 0,
     revision: 3,
     editorEpoch: 1,
+    handoffVersionNumber: 3,
     typesetHandoffStartedAt: null,
     translationAttentionStage: null,
     translationAttentionVersionNumber: null,
@@ -224,7 +234,7 @@ test("single typesetting previews images and ZIPs in one form and retries the or
 test("an inspection download before claiming stays an inspection and explains the next step", async () => {
   await show(() => fixture(false));
   expect(
-    screen.getByRole("link", { name: "进入翻译工作区" }).getAttribute("href"),
+    screen.getByRole("link", { name: "查看译文" }).getAttribute("href"),
   ).toBe("/works/work/editor");
   expect(screen.queryByRole("link", { name: "查看成图" })).toBeNull();
   expect(
@@ -233,7 +243,7 @@ test("an inspection download before claiming stays an inspection and explains th
     ),
   ).toBeTruthy();
   expect(downloadPrepared).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "下载嵌字交接包" }));
+  fireEvent.click(screen.getByRole("button", { name: "仅下载检查" }));
   await waitFor(() =>
     expect(downloadPrepared).toHaveBeenCalledWith(
       expect.objectContaining({ requireCurrentParticipation: false }),
@@ -261,7 +271,13 @@ test("an interrupted current-member handoff reconciles the committed start and o
   expect(handoff?.nextElementSibling).toBe(
     screen.getByRole("region", { name: "成图协作" }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "下载交接包并开始嵌字" }));
+  fireEvent.click(screen.getByRole("button", { name: "开始嵌字并下载" }));
+  expect(downloadPrepared).not.toHaveBeenCalled();
+  const dialog = await screen.findByRole("dialog", {
+    name: "开始嵌字并锁定译文？",
+  });
+  expect(dialog.textContent).toContain("正式译文 v3");
+  fireEvent.click(screen.getByRole("button", { name: "确认开始并下载" }));
   expect(
     await screen.findByRole("button", { name: "重新下载嵌字交接包" }),
   ).toBeTruthy();
@@ -271,8 +287,39 @@ test("an interrupted current-member handoff reconciles the committed start and o
       expectedRevision: 3,
     }),
   );
+  expect(
+    await screen.findByText(/交接已开始，正式译文 v3 已锁定/),
+  ).toBeTruthy();
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  expect(
+    vi
+      .mocked(client.GET)
+      .mock.calls.filter((args) => args[0] === "/api/works/{id}"),
+  ).toHaveLength(2);
+  expect(handoff?.textContent).toContain("下载中断，请重新下载嵌字交接包");
   expect(queryClient.getQueryData(["work", "work"])).toMatchObject({
     revision: 4,
     workflowStatus: "typesetting",
   });
+});
+
+test("an interrupted handoff with a failed status refresh keeps the recovery message visible", async () => {
+  let offline = false;
+  await show(() => {
+    if (offline) throw new Error("连接不可用");
+    return fixture(true);
+  });
+  vi.mocked(downloadPrepared).mockImplementationOnce(async () => {
+    offline = true;
+    throw new Error("下载响应中断");
+  });
+  fireEvent.click(screen.getByRole("button", { name: "开始嵌字并下载" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "确认开始并下载" }),
+  );
+  expect(
+    await screen.findByText(/下载中断，暂时无法确认交接状态/),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "重新加载" })).toBeTruthy();
+  expect(screen.queryByText(/交接已开始，正式译文/)).toBeNull();
 });

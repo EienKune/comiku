@@ -1,10 +1,14 @@
+import {
+  MAX_WORK_PAGES,
+  MAX_TYPESET_VERSION_BYTES,
+} from "../workflow/page-limits.js";
 import { basename, extname } from "node:path";
 import {
   prepareManualUpload,
   type ManualUploadFile,
 } from "../candidates/manual-candidate-upload.js";
 
-export const TYPESET_BATCH_MAX_FILES = 200;
+export const TYPESET_BATCH_MAX_FILES = MAX_WORK_PAGES;
 export const TYPESET_BATCH_MAX_WORKS = 20;
 export const TYPESET_BATCH_MAX_ZIP_BYTES = 250 * 1024 * 1024;
 
@@ -34,7 +38,7 @@ export function typesetName(
 }
 
 export function prepareTypesetBatchFile(file: ManualUploadFile) {
-  const group = prepareManualUpload(file);
+  const group = prepareManualUpload(file, MAX_WORK_PAGES);
   for (const image of group.images) {
     if (
       !["image/png", "image/jpeg", "image/webp"].includes(image.contentType) ||
@@ -56,13 +60,13 @@ export function validateTypesetSelection(
   }[],
   mergeConfirmed: boolean,
 ) {
-  if (!images.length || images.length > 100)
-    throw new Error("每部作品须包含 1–100 张成图");
+  if (!images.length || images.length > MAX_WORK_PAGES)
+    throw new Error(`每部作品须包含 1–${MAX_WORK_PAGES} 张成图`);
   if (
     images.reduce((total, image) => total + image.size, 0) >
-    TYPESET_BATCH_MAX_ZIP_BYTES
+    MAX_TYPESET_VERSION_BYTES
   )
-    throw new Error("单作品成图总量不能超过 250 MiB");
+    throw new Error("单作品成图总量不能超过 1 GiB");
   const containers = new Set(
     images.filter((image) => image.archive).map((image) => image.uploadFileId),
   );

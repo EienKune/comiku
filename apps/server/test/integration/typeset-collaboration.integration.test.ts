@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Test } from "@nestjs/testing";
 import { zipSync } from "fflate";
+import { WorksService } from "../../src/works/works.service.js";
+import { WorkView } from "../../src/works/works.dto.js";
 import { AppModule } from "../../src/app.module.js";
 import {
   loadRootEnvironment,
@@ -340,7 +342,35 @@ test("typeset page drafts accumulate, isolate owners, aggregate once, revise com
         idempotencyKey: randomUUID(),
       }),
     );
+    const submittedAt = async () =>
+      (
+        await db.workStageParticipant.findUniqueOrThrow({
+          where: { id: pa.id },
+        })
+      ).submittedAt;
+    const works = app.get(WorksService);
+    const detailCurrent = async () =>
+      (await works.get(work.id, a.id)).participants.find(
+        (participant) => participant.id === pa.id,
+      )?.contributionCurrent;
+    assert.equal(await detailCurrent(), true);
+    const beforeSupplement = await submittedAt();
+    assert.ok(beforeSupplement);
     await save(a.id, [0], { supplement: true });
+    assert.equal(
+      await submittedAt(),
+      null,
+      "an unsubmitted supplement reopens the participant's outstanding work",
+    );
+    assert.equal(await detailCurrent(), false);
+    const todos = await works.overview(a.id, { view: WorkView.todo });
+    assert.equal(
+      todos.items
+        .find((item) => item.id === work.id)
+        ?.personalTasks?.find((task) => task.stage === "typeset")
+        ?.contributionCurrent,
+      false,
+    );
     await db.$transaction(async (tx) =>
       submitTypesetPagesTx(tx, b.id, work.id, {
         expectedRevision: await revision(),
@@ -365,6 +395,12 @@ test("typeset page drafts accumulate, isolate owners, aggregate once, revise com
         .workflowStatus,
       "pending_publish",
     );
+    assert.deepEqual(
+      await submittedAt(),
+      beforeSupplement,
+      "dropping the pending supplement restores the original credit month and time",
+    );
+    assert.equal(await detailCurrent(), true);
     const readyEvent = await db.workEvent.findUniqueOrThrow({
       where: {
         workId_idempotencyKey: { workId: work.id, idempotencyKey: deleteKey },

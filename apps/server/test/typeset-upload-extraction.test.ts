@@ -63,13 +63,17 @@ for (const fail of [false, true, "abort", "lease"] as const)
           data: {
             status: string;
             error?: string | null;
-            images?: { create: { sourceName: string; orderIndex: number }[] };
+            images?: {
+              createMany: {
+                data: { sourceName: string; orderIndex: number }[];
+              };
+            };
           };
         }) => {
           file.status = data.status;
           file.error = data.error ?? null;
           if (data.images)
-            file.images = data.images.create.map((image) => ({
+            file.images = data.images.createMany.data.map((image) => ({
               ...image,
               id: image.sourceName,
               fileObject: { size: BigInt(png.length) },

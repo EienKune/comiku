@@ -87,6 +87,30 @@ test("work list pages after server-side phase filtering and puts unclaimed work 
       }),
     },
     work: {
+      groupBy: async ({
+        by,
+        where,
+        _count,
+      }: {
+        by: string[];
+        where: unknown;
+        _count: object;
+      }) => {
+        assert.deepEqual(by, ["workflowStatus"]);
+        assert.deepEqual(_count, { _all: true });
+        assert.doesNotMatch(JSON.stringify(where), /pending_translate/);
+        return [
+          {
+            workflowStatus: WorkflowStatus.pending_translate,
+            _count: { _all: 1 },
+          },
+          { workflowStatus: WorkflowStatus.translating, _count: { _all: 2 } },
+          {
+            workflowStatus: WorkflowStatus.pending_proofread,
+            _count: { _all: 1 },
+          },
+        ];
+      },
       count: async ({
         where,
       }: {

@@ -1,3 +1,4 @@
+import { TypesetFiles } from "./typeset-multipart.js";
 import { ImageReadQueryDto, ImageUrlDto } from "../files/image-url.dto.js";
 import {
   Body,
@@ -16,7 +17,7 @@ import {
   UploadedFile,
   UseInterceptors,
 } from "@nestjs/common";
-import { FileInterceptor, FilesInterceptor } from "@nestjs/platform-express";
+import { FileInterceptor } from "@nestjs/platform-express";
 import {
   TypesetDraftMutationDto,
   AdoptTypesetImageDto,
@@ -72,14 +73,7 @@ export class TypesettingController {
 
   @Post("versions")
   @Access({ permission: "works:typeset", contentType: "multipart/form-data" })
-  @UseInterceptors(
-    FilesInterceptor("files", TYPESET_IMAGE_MAX_FILES, {
-      limits: {
-        files: TYPESET_IMAGE_MAX_FILES,
-        fileSize: TYPESET_IMAGE_MAX_FILE_BYTES,
-      },
-    }),
-  )
+  @UseInterceptors(TypesetFiles)
   @ApiOperation({ operationId: "createTypesetVersion" })
   @ApiConsumes("multipart/form-data")
   @ApiParam({ name: "workId", format: "uuid" })

@@ -1,19 +1,15 @@
+import {
+  selectOptions,
+  type SelectChoices,
+  type SelectOption,
+} from "./select-options";
 import type {
   ButtonHTMLAttributes,
   HTMLAttributes,
   InputHTMLAttributes,
-  ReactElement,
   ReactNode,
 } from "react";
-import {
-  Children,
-  isValidElement,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronDown, LoaderCircle, Search } from "lucide-react";
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
@@ -148,7 +144,9 @@ interface SelectControlProps {
   disabled?: boolean;
   required?: boolean;
   className?: string;
-  children: ReactNode;
+  children?: ReactNode;
+  choices?: SelectChoices;
+  isOptionDisabled?: (value: string) => boolean;
   name?: string;
   "aria-label"?: string;
   "aria-describedby"?: string;
@@ -159,55 +157,10 @@ interface SelectFieldProps extends SelectControlProps {
   hint?: string;
 }
 
-interface SelectOption {
-  value: string;
-  label: ReactNode;
-  disabled: boolean;
-  group?: string;
-}
-
-function optionText(value: ReactNode): string {
-  return Children.toArray(value)
-    .map((item) =>
-      typeof item === "string" || typeof item === "number" ? item : "",
-    )
-    .join("");
-}
-
-function selectOptions(children: ReactNode): SelectOption[] {
-  const options: SelectOption[] = [];
-  function append(nodes: ReactNode, group?: string) {
-    Children.forEach(nodes, (child) => {
-      if (!isValidElement(child)) return;
-      if (child.type === "option") {
-        const element = child as ReactElement<{
-          value?: string | number;
-          disabled?: boolean;
-          children?: ReactNode;
-        }>;
-        options.push({
-          value: String(
-            element.props.value ?? optionText(element.props.children),
-          ),
-          label: element.props.children,
-          disabled: Boolean(element.props.disabled),
-          group,
-        });
-      } else if (child.type === "optgroup") {
-        const element = child as ReactElement<{
-          label?: string;
-          children?: ReactNode;
-        }>;
-        append(element.props.children, element.props.label);
-      }
-    });
-  }
-  append(children);
-  return options;
-}
-
 export function SelectControl({
   children,
+  choices,
+  isOptionDisabled,
   className = "",
   id,
   value,
@@ -224,14 +177,16 @@ export function SelectControl({
   const listboxId = `${controlId}-listbox`;
   const rootRef = useRef<HTMLSpanElement>(null);
   const menuRef = useRef<HTMLSpanElement>(null);
-  const options = selectOptions(children);
+  const options = choices?.options ?? selectOptions(children);
+  const blocked = (option: SelectOption) =>
+    option.disabled || isOptionDisabled?.(option.value);
   const [internalValue, setInternalValue] = useState(() =>
     String(defaultValue ?? options[0]?.value ?? ""),
   );
   const selectedValue = value === undefined ? internalValue : String(value);
-  const selectedIndex = options.findIndex(
-    (option) => option.value === selectedValue,
-  );
+  const selectedIndex = choices
+    ? (choices.byValue.get(selectedValue) ?? -1)
+    : options.findIndex((option) => option.value === selectedValue);
   const selected = options[selectedIndex];
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(() =>
@@ -278,8 +233,21 @@ export function SelectControl({
     return () => document.removeEventListener("pointerdown", closeOnOutside);
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (!open || !menuRef.current) return;
+    const menu = menuRef.current;
+    const active = menu.querySelector<HTMLElement>(".is-active");
+    if (!active) return;
+    const option = active.getBoundingClientRect();
+    const container = menu.getBoundingClientRect();
+    if (option.top < container.top)
+      menu.scrollTop += option.top - container.top;
+    else if (option.bottom > container.bottom)
+      menu.scrollTop += option.bottom - container.bottom;
+  }, [open, activeIndex]);
+
   function choose(option: SelectOption) {
-    if (option.disabled) return;
+    if (blocked(option)) return;
     setInternalValue(option.value);
     onValueChange?.(option.value);
     setOpen(false);
@@ -288,10 +256,13 @@ export function SelectControl({
   function moveActive(direction: 1 | -1) {
     if (!options.length) return;
     let next = activeIndex;
-    do {
+    for (let tries = 0; tries < options.length; tries++) {
       next = (next + direction + options.length) % options.length;
-    } while (options[next]?.disabled && next !== activeIndex);
-    setActiveIndex(next);
+      if (!blocked(options[next])) {
+        setActiveIndex(next);
+        break;
+      }
+    }
   }
 
   return (
@@ -371,7 +342,7 @@ export function SelectControl({
                   role="option"
                   aria-selected={option.value === selectedValue}
                   className={activeIndex === index ? "is-active" : ""}
-                  disabled={option.disabled}
+                  disabled={blocked(option)}
                   onPointerEnter={() => setActiveIndex(index)}
                   onClick={() => choose(option)}
                 >

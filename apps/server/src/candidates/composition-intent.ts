@@ -1,3 +1,4 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import { BadRequestException } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { isUUID } from "class-validator";
@@ -55,7 +56,7 @@ export function normalizeCandidateComposition(input: ComposeCandidatesDto) {
       (work.title !== null && typeof work.title !== "string") ||
       !Array.isArray(work.mediaIds) ||
       !work.mediaIds.length ||
-      work.mediaIds.length > 1000
+      work.mediaIds.length > MAX_WORK_PAGES
     )
       invalid();
     const title = work.title?.trim() || null;
@@ -69,7 +70,7 @@ export function normalizeCandidateComposition(input: ComposeCandidatesDto) {
     return { title, mediaIds };
   });
   if (
-    seen.size > 1000 ||
+    seen.size > MAX_WORK_PAGES ||
     (input.mode === "merge" && (candidates.length < 2 || works.length !== 1)) ||
     (input.mode === "split" && (candidates.length !== 1 || works.length < 2))
   )

@@ -1,3 +1,4 @@
+import { mapStorageBatches } from "../files/map-storage-batches.js";
 import { lockAccountMembership } from "../users/account-membership-lock.js";
 import { formalMaterialDocument } from "./formal-materials.js";
 import {
@@ -133,16 +134,18 @@ export class TypesetMaterialsService {
           translationFileName: typesetTranslationFileName(work.workNumber),
           translationBase64: Buffer.from(translation).toString("base64"),
           images: {
-            create: work.images.map((image, index) => ({
-              workImageId: image.id,
-              fileObjectId: image.originalFileObjectId,
-              orderIndex: image.orderIndex,
-              fileName: targetImageFileName(
-                work.workNumber,
-                index,
-                image.originalFileObject.contentType,
-              ),
-            })),
+            createMany: {
+              data: work.images.map((image, index) => ({
+                workImageId: image.id,
+                fileObjectId: image.originalFileObjectId,
+                orderIndex: image.orderIndex,
+                fileName: targetImageFileName(
+                  work.workNumber,
+                  index,
+                  image.originalFileObject.contentType,
+                ),
+              })),
+            },
           },
         },
         include: includeImages,
@@ -163,17 +166,12 @@ export class TypesetMaterialsService {
     });
     if (!record) throw new NotFoundException("材料清单不存在");
     // Sign in bounded groups without reading image bytes through the application server.
-    const urls: string[] = [];
-    for (let i = 0; i < record.images.length; i += 6) {
-      const group = await Promise.all(
-        record.images
-          .slice(i, i + 6)
-          .map((image) =>
-            this.files.signedDownloadUrl(image.fileObjectId, image.fileName),
-          ),
-      );
-      urls.push(...group.map((signed) => signed.url));
-    }
+    const urls = await mapStorageBatches(
+      record.images,
+      async (image) =>
+        (await this.files.signedDownloadUrl(image.fileObjectId, image.fileName))
+          .url,
+    );
     await this.translations.beginTypesetHandoff(actorId, workId, {
       material: "browser_materials",
       fileId: id,

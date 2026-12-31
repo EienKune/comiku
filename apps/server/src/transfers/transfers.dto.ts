@@ -1,3 +1,4 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
@@ -39,15 +40,20 @@ export class CreateDirectUploadDto {
   @IsOptional()
   @IsEnum(TypesetVersionUploadMode)
   mode?: TypesetVersionUploadMode;
-  @ApiPropertyOptional({ type: String, maxLength: 4000 })
+  @ApiPropertyOptional({ type: String, maxLength: 50 * MAX_WORK_PAGES })
   @IsOptional()
   @IsString()
-  @MaxLength(4000)
+  @MaxLength(50 * MAX_WORK_PAGES)
   sourceImageIds?: string;
-  @ApiProperty({ type: TypesetUploadFileInputDto, isArray: true })
+  @ApiProperty({
+    type: TypesetUploadFileInputDto,
+    isArray: true,
+    minItems: 1,
+    maxItems: MAX_WORK_PAGES,
+  })
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(MAX_WORK_PAGES)
   @ValidateNested({ each: true })
   @Type(() => TypesetUploadFileInputDto)
   files!: TypesetUploadFileInputDto[];

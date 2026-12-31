@@ -1,3 +1,4 @@
+import { pageRanges } from "../../lib/page-ranges";
 import type { components } from "@comiku/api-client";
 import { authenticatedFetch, unwrap } from "../account/api";
 
@@ -35,13 +36,28 @@ export function workPageAssignments(work: Work): PageAssignment[] {
   );
 }
 
+/** Capture only the translation pages shown in this confirmation. Typeset releases share image IDs. */
+export function translationReleaseHeads(work: Work, ids: readonly string[]) {
+  const released = new Set(ids);
+  return workPageAssignments(work)
+    .filter((p) => p.stage === "translate" && released.has(p.workImageId))
+    .map(({ workImageId: imageId, generation, draftRevision }) => ({
+      imageId,
+      generation,
+      draftRevision,
+    }));
+}
+
 export function pageNumbers(
   work: Pick<Work, "images">,
   ids: readonly string[],
 ) {
-  return work.images
-    .flatMap((image, index) => (ids.includes(image.id) ? [index + 1] : []))
-    .join("、");
+  const selected = new Set(ids);
+  return pageRanges(
+    work.images.flatMap((image, index) =>
+      selected.has(image.id) ? [index + 1] : [],
+    ),
+  );
 }
 
 export async function releaseSupplements(

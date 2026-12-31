@@ -31,7 +31,7 @@ X/Pixiv 资料解析返回有效期十分钟的 `profileProof`，绑定操作人
 | `OBJECT_STORAGE_DRIVER`                             | 开发默认 local；生产必须 r2；测试使用内存替身                           |
 | `LOCAL_STORAGE_PATH`                                | local 文件目录，默认 `.comiku-data/objects`，相对项目根目录             |
 | `TRUSTED_PROXY_CIDRS`                               | 明确信任的代理 IP/CIDR，默认空；不接受通配信任或跳数                    |
-| `TYPESET_BATCH_MAX_MIB` / `TYPESET_BATCH_MAX_WORKS` | 单批成图上传和展开后的容量/作品上限，默认 512 MiB / 20 部               |
+| `TYPESET_BATCH_MAX_MIB` / `TYPESET_BATCH_MAX_WORKS` | 单批成图上传和展开后的容量/作品上限，默认 1,024 MiB / 20 部             |
 
 `pnpm dev` 包含独立 worker；若单独运行 `pnpm dev:server`，需另开终端运行 `pnpm dev:worker` 才能生成缩略图、处理抓取和后台 ZIP。`pnpm images:backfill` 每次最多登记 100 个需要补齐缩略图的文件，再由 worker 处理。
 

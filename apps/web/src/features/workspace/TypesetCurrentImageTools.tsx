@@ -1,3 +1,5 @@
+import type { components } from "@comiku/api-client";
+import { checkTypesetCapacity } from "./typeset-limits";
 import { TypesetComparePane, TypesetZoom } from "./TypesetCompareControls";
 import { workImageKey } from "./use-work-image-url";
 import { FilePickerButton } from "../../components/ImagePicker";
@@ -13,21 +15,24 @@ import { uploadTypesetFiles } from "./typeset-upload-transfer";
 export function TypesetCurrentImageTools({
   workId,
   versionId,
+  versionImages,
   imageId,
   workImageId,
   images,
   revision,
   canReplace,
-  onChanged,
 }: {
   workId: string;
   versionId: string;
+  versionImages: Pick<
+    components["schemas"]["TypesetVersionImageDto"],
+    "id" | "workImageId" | "size" | "supplementId"
+  >[];
   imageId: string;
   workImageId: string | null;
   images: { id: string; orderIndex: number }[];
   revision: number;
   canReplace: boolean;
-  onChanged?: () => void | Promise<void>;
 }) {
   const [sourceId, setSourceId] = useState(workImageId ?? "");
   const [file, setFile] = useState<File | null>(null);
@@ -70,20 +75,7 @@ export function TypesetCurrentImageTools({
     setSupplementPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [supplementFile]);
-  const versions = useQuery({
-    queryKey: ["single-supplement-identity", workId, versionId, revision],
-    queryFn: () =>
-      collaborationRequest<{
-        items: {
-          id: string;
-          images: { id: string; supplementId: string | null }[];
-        }[];
-      }>(`/api/works/${workId}/typeset/versions`),
-    enabled: canReplace,
-  });
-  const currentImage = versions.data?.items
-    .find((v) => v.id === versionId)
-    ?.images.find((i) => i.id === imageId);
+  const currentImage = versionImages.find((image) => image.id === imageId);
   useEffect(() => {
     setSourceId(workImageId ?? "");
     setFile(null);
@@ -112,6 +104,9 @@ export function TypesetCurrentImageTools({
     setBusy(true);
     setMessage("");
     try {
+      checkTypesetCapacity(versionImages, [
+        { draftId: imageId, size: file.size },
+      ]);
       const staged = await verified(file);
       await collaborationRequest(
         `/api/works/${workId}/typeset/versions/${versionId}/images/${imageId}/replace/from-session`,
@@ -127,7 +122,6 @@ export function TypesetCurrentImageTools({
       );
       setFile(null);
       await refreshTypesetWork(workId);
-      await onChanged?.();
       setMessage("成图已更新，请重新查看或下载");
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "替换失败");
@@ -162,6 +156,7 @@ export function TypesetCurrentImageTools({
           }),
         });
       else {
+        checkTypesetCapacity(versionImages, [{ size: supplementFile!.size }]);
         const staged = await verified(supplementFile!);
         await collaborationRequest(`${base}/from-session`, {
           method: "POST",
@@ -176,7 +171,6 @@ export function TypesetCurrentImageTools({
       }
       setSupplementFile(null);
       await refreshTypesetWork(workId);
-      await onChanged?.();
       setMessage("成图已更新，请重新查看或下载");
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "修订失败");

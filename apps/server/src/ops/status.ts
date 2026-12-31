@@ -1,3 +1,4 @@
+import { utcDatabaseUrl } from "../database/connection.js";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../generated/prisma/client.js";
 import { loadEnvironment } from "../config/environment.js";
@@ -5,7 +6,7 @@ import { loadEnvironment } from "../config/environment.js";
 const environment = loadEnvironment();
 const db = new PrismaClient({
   adapter: new PrismaPg({
-    connectionString: environment.databaseUrl,
+    connectionString: utcDatabaseUrl(environment.databaseUrl),
     max: 1,
     connectionTimeoutMillis: 5000,
     query_timeout: 5000,

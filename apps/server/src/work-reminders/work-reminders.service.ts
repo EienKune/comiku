@@ -76,7 +76,7 @@ export async function readWorkDigestCounts(tx: Prisma.TransactionClient) {
     }[]
   >`
     WITH available AS (
-      SELECT w.id, CASE
+      SELECT w.id, w.collaboration_mode, w.collaboration_migration_issue, CASE
         WHEN w.workflow_status IN ('pending_translate', 'translating') THEN 'translate'
         WHEN w.workflow_status IN ('pending_proofread', 'proofreading') AND w.proofread_skipped_version_id IS NULL THEN 'proofread'
         WHEN w.workflow_status IN ('pending_typeset', 'typesetting') THEN 'typeset'
@@ -84,10 +84,21 @@ export async function readWorkDigestCounts(tx: Prisma.TransactionClient) {
       FROM works w WHERE w.review_status = 'normal'
         AND w.workflow_status IN ('pending_translate','translating','pending_proofread','proofreading','pending_typeset','typesetting')
     ), vacant AS (
-      SELECT a.* FROM available a WHERE a.stage IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM work_stage_participants p
-        WHERE p.work_id = a.id AND p.stage::text = a.stage AND p.left_at IS NULL AND p.submitted_at IS NULL
-      )
+      SELECT a.* FROM available a
+      WHERE a.stage IS NOT NULL AND a.collaboration_migration_issue IS NULL AND
+        CASE WHEN a.collaboration_mode = 'multi' AND a.stage IN ('translate', 'typeset')
+          THEN EXISTS (
+            SELECT 1 FROM work_images i WHERE i.work_id = a.id
+              AND NOT EXISTS (
+                SELECT 1 FROM work_page_assignments p
+                WHERE p.work_image_id = i.id AND p.stage::text = a.stage AND p.participant_id IS NOT NULL
+              )
+          )
+          ELSE NOT EXISTS (
+            SELECT 1 FROM work_stage_participants p
+            WHERE p.work_id = a.id AND p.stage::text = a.stage AND p.left_at IS NULL
+          )
+        END
     ) SELECT
       (COUNT(*) FILTER (WHERE stage = 'translate'))::int AS "availableTranslation",
       (COUNT(*) FILTER (WHERE stage = 'proofread'))::int AS "availableProofreading",

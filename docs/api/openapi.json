@@ -13117,6 +13117,112 @@
         ]
       }
     },
+    "/api/works/overview": {
+      "get": {
+        "operationId": "getWorkOverview",
+        "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOverviewDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求字段无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录失效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限、来源或改密限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "数据冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求频率限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "works"
+        ]
+      }
+    },
     "/api/works/album": {
       "get": {
         "operationId": "listWorkAlbumImages",
@@ -17486,7 +17592,7 @@
                   "files": {
                     "type": "array",
                     "minItems": 1,
-                    "maxItems": 100,
+                    "maxItems": 1000,
                     "items": {
                       "type": "string",
                       "format": "binary"
@@ -20049,6 +20155,7 @@
                   },
                   "files": {
                     "type": "array",
+                    "maxItems": 1000,
                     "items": {
                       "type": "string",
                       "format": "binary"
@@ -27459,9 +27566,11 @@
           },
           "sourceImageIds": {
             "type": "string",
-            "maxLength": 4000
+            "maxLength": 50000
           },
           "files": {
+            "minItems": 1,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TypesetUploadFileInputDto"
@@ -32783,6 +32892,10 @@
       "PersonalWorkTaskDto": {
         "type": "object",
         "properties": {
+          "availablePageCount": {
+            "type": "number",
+            "minimum": 0
+          },
           "revisionCaseId": {
             "type": "string",
             "nullable": true
@@ -33057,6 +33170,24 @@
           "total",
           "phaseCounts",
           "nextCursor"
+        ]
+      },
+      "WorkOverviewDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkDto"
+            }
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total"
         ]
       },
       "WorkAlbumImageDto": {
@@ -33441,7 +33572,8 @@
             "nullable": true
           },
           "detail": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": true
           },
           "createdAt": {
             "type": "string",
@@ -33595,6 +33727,12 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "handoffVersionNumber": {
+            "type": "number"
+          },
+          "proofreadDraftStamp": {
+            "type": "string"
           },
           "publishedCredits": {
             "$ref": "#/components/schemas/PublishedStageCreditsDto"
@@ -33924,6 +34062,28 @@
           "idempotencyKey"
         ]
       },
+      "WorkSubmissionPageHeadDto": {
+        "type": "object",
+        "properties": {
+          "imageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "number",
+            "minimum": 0
+          },
+          "draftRevision": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "imageId",
+          "generation",
+          "draftRevision"
+        ]
+      },
       "UpdateWorkCollaborationDto": {
         "type": "object",
         "properties": {
@@ -33936,23 +34096,7 @@
             "format": "uuid"
           },
           "impactSupplementIds": {
-            "maxItems": 100,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "retainedTranslationImageIds": {
-            "maxItems": 100,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "retainedTypesetImageIds": {
-            "maxItems": 100,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "type": "string",
@@ -33963,7 +34107,30 @@
             "type": "boolean"
           },
           "impactImageIds": {
-            "maxItems": 100,
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "impactTranslationHeads": {
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkSubmissionPageHeadDto"
+            }
+          },
+          "retainedTranslationImageIds": {
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "retainedTypesetImageIds": {
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "type": "string",
@@ -33996,7 +34163,7 @@
             "format": "uuid"
           },
           "imageIds": {
-            "maxItems": 100,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "type": "string",
@@ -34187,7 +34354,7 @@
             "format": "uuid"
           },
           "impactSupplementIds": {
-            "maxItems": 100,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "type": "string",
@@ -34198,12 +34365,22 @@
             "type": "boolean"
           },
           "impactImageIds": {
-            "maxItems": 100,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "type": "string",
               "format": "uuid"
             }
+          },
+          "impactTranslationHeads": {
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkSubmissionPageHeadDto"
+            }
+          },
+          "proofreadDraftStamp": {
+            "type": "string"
           },
           "stage": {
             "type": "string",
@@ -34232,7 +34409,7 @@
             "format": "uuid"
           },
           "impactSupplementIds": {
-            "maxItems": 100,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "type": "string",
@@ -34243,11 +34420,18 @@
             "type": "boolean"
           },
           "impactImageIds": {
-            "maxItems": 100,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          "impactTranslationHeads": {
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkSubmissionPageHeadDto"
             }
           },
           "stage": {
@@ -34264,7 +34448,7 @@
           },
           "imageIds": {
             "minItems": 0,
-            "maxItems": 100,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "type": "string",
@@ -34279,28 +34463,6 @@
           "imageIds"
         ]
       },
-      "WorkSubmissionPageHeadDto": {
-        "type": "object",
-        "properties": {
-          "imageId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "generation": {
-            "type": "number",
-            "minimum": 0
-          },
-          "draftRevision": {
-            "type": "number",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "imageId",
-          "generation",
-          "draftRevision"
-        ]
-      },
       "CompleteStageContributionDto": {
         "type": "object",
         "properties": {
@@ -34313,7 +34475,7 @@
             "format": "uuid"
           },
           "pageHeads": {
-            "maxItems": 100,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WorkSubmissionPageHeadDto"
@@ -34350,7 +34512,7 @@
             "format": "uuid"
           },
           "pageHeads": {
-            "maxItems": 100,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WorkSubmissionPageHeadDto"
@@ -35791,6 +35953,10 @@
       "TypesetVersionImageDto": {
         "type": "object",
         "properties": {
+          "size": {
+            "type": "number",
+            "minimum": 0
+          },
           "supplementId": {
             "type": "string",
             "format": "uuid",
@@ -35826,6 +35992,7 @@
           }
         },
         "required": [
+          "size",
           "supplementId",
           "supplementPosition",
           "id",
@@ -35974,7 +36141,7 @@
           },
           "imageIds": {
             "minItems": 1,
-            "maxItems": 100,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "type": "string"
@@ -35987,7 +36154,7 @@
               "format": "uuid",
               "nullable": true
             },
-            "maxItems": 100
+            "maxItems": 1000
           }
         },
         "required": [
@@ -36217,7 +36384,7 @@
         "properties": {
           "files": {
             "minItems": 1,
-            "maxItems": 200,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TypesetUploadFileInputDto"
@@ -36465,7 +36632,7 @@
           },
           "imageIds": {
             "minItems": 1,
-            "maxItems": 100,
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "type": "string",
@@ -36473,6 +36640,7 @@
             }
           },
           "pageMappings": {
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TypesetBatchPageMappingDto"
@@ -36735,6 +36903,10 @@
       "TypesetDraftDto": {
         "type": "object",
         "properties": {
+          "size": {
+            "type": "number",
+            "minimum": 0
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -36766,6 +36938,7 @@
           }
         },
         "required": [
+          "size",
           "id",
           "workImageId",
           "participantId",
@@ -36922,6 +37095,7 @@
             "format": "uuid"
           },
           "mappings": {
+            "maxItems": 1000,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TypesetImportMappingDto"
@@ -37617,6 +37791,16 @@
                 "$ref": "#/components/schemas/WorkEventAction"
               }
             ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "translate",
+              "proofread",
+              "typeset",
+              "publish"
+            ],
+            "nullable": true
           },
           "actorName": {
             "type": "string",

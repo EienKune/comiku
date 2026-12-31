@@ -51,6 +51,7 @@ function setup(path: string) {
   );
 }
 beforeEach(() => {
+  member.mustChangePassword = false;
   member.permissions = ["self"];
   member.roles = ["translator"];
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
@@ -78,7 +79,7 @@ test("personal settings are a full page and expose QQ only once inside the curre
     throw new Error("Unexpected read: " + path);
   });
   setup("/settings?tab=appearance");
-  expect(screen.getByRole("heading", { name: "个人设置" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "个人设置" })).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(get).not.toHaveBeenCalled();
   expect(screen.queryByRole("link", { name: "QQ 绑定" })).toBeNull();
@@ -134,4 +135,17 @@ test("the legacy account route opens the authorized system tab without a persona
       ].includes(path),
     ),
   ).toBe(true);
+});
+
+test("mandatory password change stays inside the loading boundary without fetching work data", async () => {
+  member.mustChangePassword = true;
+  const get = vi.spyOn(client, "GET").mockImplementation(() => {
+    throw new Error("business data loaded before password change");
+  });
+  setup("/works");
+  expect(
+    await screen.findByRole("heading", { name: "设置你自己的密码" }),
+  ).toBeTruthy();
+  expect(get).not.toHaveBeenCalled();
+  expect(screen.queryByRole("link", { name: "个人资料" })).toBeNull();
 });

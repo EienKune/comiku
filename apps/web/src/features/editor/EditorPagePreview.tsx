@@ -10,12 +10,14 @@ export function EditorPagePreview({
   workId,
   images,
   currentIndex,
+  labels,
   onClose,
   onNavigate,
 }: {
   workId: string;
   images: readonly { id: string }[];
   currentIndex: number;
+  labels?: ReadonlyMap<string, string>;
   onClose: () => void;
   onNavigate: (index: number) => Promise<void>;
 }) {
@@ -82,7 +84,7 @@ export function EditorPagePreview({
               <button
                 type="button"
                 className="editor-page-preview__page"
-                aria-label={`第 ${index + 1} 页`}
+                aria-label={`第 ${index + 1} 页${labels?.get(image.id) ? ` · ${labels.get(image.id)}` : ""}`}
                 aria-current={index === currentIndex ? "page" : undefined}
                 disabled={pending}
                 onClick={() => void jump(index)}
@@ -92,7 +94,19 @@ export function EditorPagePreview({
                 </span>
                 <span className="editor-page-preview__caption">
                   <strong>第 {index + 1} 页</strong>
-                  {index === currentIndex && <small>当前页</small>}
+                  {labels?.has(image.id) ? (
+                    <small
+                      className={
+                        labels.get(image.id) === "我待交"
+                          ? "is-mine"
+                          : undefined
+                      }
+                    >
+                      {labels.get(image.id)}
+                    </small>
+                  ) : (
+                    index === currentIndex && <small>当前页</small>
+                  )}
                 </span>
               </button>
             </li>

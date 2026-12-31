@@ -1,3 +1,4 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import { createHash } from "node:crypto";
 import {
   WorkStage,
@@ -157,7 +158,7 @@ export function normalizeNotificationEvent(
     (input.affectedPageNumbers !== undefined &&
       (!input.materialChange ||
         !Array.isArray(input.affectedPageNumbers) ||
-        input.affectedPageNumbers.length > 100 ||
+        input.affectedPageNumbers.length > MAX_WORK_PAGES ||
         input.affectedPageNumbers.some(
           (n) => !Number.isSafeInteger(n) || n < 1 || n > 2147483647,
         ))) ||
@@ -248,8 +249,14 @@ export function materialChangeMessage(
     while (i + 1 < pages.length && pages[i + 1] === pages[i] + 1) i++;
     ranges.push(start === pages[i] ? String(start) : `${start}–${pages[i]}`);
   }
+  // Preserve all pages in the snapshot. A sparse set can exceed the entire message budget.
+  const pageText = ranges.join("、");
   const scope = [
-    ranges.length ? `第${ranges.join("、")}页` : "",
+    pageText.length > 160
+      ? `共 ${pages.length} 页`
+      : pageText
+        ? `第${pageText}页`
+        : "",
     snapshot.affectsSupplement ? "补充图" : "",
   ]
     .filter(Boolean)

@@ -1,3 +1,4 @@
+import { invalidateWorkViews } from "./work-cache";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "@comiku/api-client";
@@ -69,11 +70,7 @@ export function AddProofreader({
         queryKey: ["translation-editor", work.id],
         exact: true,
       });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["works"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard-works"] }),
-      ]);
+      await invalidateWorkViews(undefined, queryClient);
       setUserId("");
       setOpen(false);
     });

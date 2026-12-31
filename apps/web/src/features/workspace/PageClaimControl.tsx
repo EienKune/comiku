@@ -1,3 +1,4 @@
+import { invalidateWorkViews } from "./work-cache";
 import { PageWorkflowDialog } from "./PageWorkflowOverview";
 import { useState, type ReactNode } from "react";
 import type { components } from "@comiku/api-client";
@@ -15,15 +16,22 @@ export function PageClaimControl({
   onUpdated,
   canClaim,
   children,
+  onDismiss,
 }: {
   work: Work;
   stage: "translate" | "typeset";
   onUpdated: (work: Work) => void;
   canClaim: boolean;
   children?: ReactNode;
+  /** Supplied by the recommendation shortcut, which owns the trigger. */
+  onDismiss?: () => void;
 }) {
   const action = useAction();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(onDismiss));
+  function close() {
+    setOpen(false);
+    onDismiss?.();
+  }
   const [selected, setSelected] = useState<string[]>([]);
   const assignments = workPageAssignments(work).filter(
     (page) => page.stage === stage,
@@ -70,15 +78,56 @@ export function PageClaimControl({
         queryKey: ["translation-editor", work.id],
         exact: true,
       });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["works"] }),
-        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-      ]);
+      await invalidateWorkViews(undefined, queryClient);
       setSelected([]);
-      setOpen(false);
+      close();
     });
   }
   const selectable = canClaim && free.length > 0;
+  const dialog = open && (
+    <PageWorkflowDialog
+      work={work}
+      stage={stage}
+      title={`${name}页分工`}
+      onClose={close}
+      busy={action.busy}
+      selection={selectable ? { ids: chosen, available, toggle } : undefined}
+      footer={
+        selectable || action.error ? (
+          <>
+            <Feedback error={action.error} success="" />
+            {selectable && (
+              <>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={action.busy}
+                  onClick={() =>
+                    setSelected(
+                      chosen.length === free.length ? [] : [...available],
+                    )
+                  }
+                >
+                  {chosen.length === free.length ? "取消全选" : "全选空闲页"}
+                </Button>
+                <Button
+                  size="sm"
+                  loading={action.busy}
+                  disabled={!chosen.length}
+                  onClick={() => void claim()}
+                >
+                  认领 {chosen.length} 页
+                </Button>
+              </>
+            )}
+          </>
+        ) : undefined
+      }
+    >
+      {children}
+    </PageWorkflowDialog>
+  );
+  if (onDismiss) return dialog;
   return (
     <div className="page-stage-summary">
       <div>
@@ -101,53 +150,7 @@ export function PageClaimControl({
       >
         {selectable ? "查看并认领" : "查看分工"}
       </Button>
-      {open && (
-        <PageWorkflowDialog
-          work={work}
-          stage={stage}
-          title={`${name}页分工`}
-          onClose={() => setOpen(false)}
-          busy={action.busy}
-          selection={
-            selectable ? { ids: chosen, available, toggle } : undefined
-          }
-          footer={
-            selectable || action.error ? (
-              <>
-                <Feedback error={action.error} success="" />
-                {selectable && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={action.busy}
-                      onClick={() =>
-                        setSelected(
-                          chosen.length === free.length ? [] : [...available],
-                        )
-                      }
-                    >
-                      {chosen.length === free.length
-                        ? "取消全选"
-                        : "全选空闲页"}
-                    </Button>
-                    <Button
-                      size="sm"
-                      loading={action.busy}
-                      disabled={!chosen.length}
-                      onClick={() => void claim()}
-                    >
-                      认领 {chosen.length} 页
-                    </Button>
-                  </>
-                )}
-              </>
-            ) : undefined
-          }
-        >
-          {children}
-        </PageWorkflowDialog>
-      )}
+      {dialog}
     </div>
   );
 }

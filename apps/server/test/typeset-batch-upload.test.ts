@@ -1,3 +1,4 @@
+import { prepareManualUpload } from "../src/candidates/manual-candidate-upload.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { zipSync } from "fflate";
@@ -73,18 +74,31 @@ test("typeset batch selection requires explicit container merges and treats name
   assert.throws(
     () =>
       validateTypesetSelection(
-        Array.from({ length: 101 }, (_, i) => image(`1-${i}.png`, "a")),
+        Array.from({ length: 1001 }, (_, i) => image(`1-${i}.png`, "a")),
         true,
       ),
     /100/,
   );
+  for (const [count, mib] of [
+    [30, 20],
+    [100, 5],
+    [64, 16],
+  ]) {
+    validateTypesetSelection(
+      Array.from({ length: count }, (_, index) => ({
+        ...image(`1-${index + 1}.png`, "a"),
+        size: mib * 1024 ** 2,
+      })),
+      true,
+    );
+  }
   assert.throws(
     () =>
       validateTypesetSelection(
-        [{ ...image("1-1.png", "a"), size: 251 * 1024 * 1024 }],
+        [{ ...image("1-1.png", "a"), size: 1024 ** 3 + 1 }],
         true,
       ),
-    /250/,
+    /1 GiB/,
   );
 });
 
@@ -117,5 +131,35 @@ test("typeset archives preserve additional explanations and apply bounded source
       () => prepareTypesetBatchFile({ ...input, buffer, size: buffer.length }),
       /两层|嵌套|重复/,
     );
+  }
+});
+
+test("long typeset ZIPs and selected pages use the work bound without lifting manual candidate limits", () => {
+  for (const count of [101, 1000, 1001]) {
+    const images = Array.from({ length: count }, (_, i) => ({
+      sourceName: `page-${i + 1}.png`,
+      uploadFileId: "archive",
+      archive: true,
+      size: png.length,
+    }));
+    const buffer = Buffer.from(
+      zipSync(Object.fromEntries(images.map((i) => [i.sourceName, png])), {
+        level: 0,
+      }),
+    );
+    const file = {
+      originalname: "pages.zip",
+      mimetype: "application/zip",
+      size: buffer.length,
+      buffer,
+    };
+    assert.throws(() => prepareManualUpload(file), /100/);
+    if (count > 1000) {
+      assert.throws(() => prepareTypesetBatchFile(file), /1000/);
+      assert.throws(() => validateTypesetSelection(images, false), /1000/);
+    } else {
+      assert.equal(prepareTypesetBatchFile(file).images.length, count);
+      validateTypesetSelection(images, false);
+    }
   }
 });

@@ -1,3 +1,4 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import {
   ConflictException,
   Inject,
@@ -84,7 +85,7 @@ export class CandidateCompositionsService {
         if (
           (await tx.candidateMedia.count({
             where: { candidatePostId: { in: ids } },
-          })) > 1000
+          })) > MAX_WORK_PAGES
         )
           throw new ConflictException("一次入库来源原图总数不能超过1000张");
         const candidates = await tx.candidatePost.findMany({

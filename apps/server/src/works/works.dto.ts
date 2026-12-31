@@ -1,3 +1,5 @@
+import { applyDecorators } from "@nestjs/common";
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
 import { SourceAccountSummaryDto } from "../authors/authors.dto.js";
 import { SourceFilterQueryDto } from "../source-identity/source-filter.js";
 import { Transform, Type } from "class-transformer";
@@ -11,12 +13,14 @@ import {
   IsInt,
   IsIn,
   IsOptional,
+  IsObject,
   IsString,
   IsUUID,
   Max,
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional, OmitType } from "@nestjs/swagger";
@@ -265,11 +269,13 @@ export class WorkEventDto {
   fromReviewStatus!: ReviewStatus | null;
   @ApiProperty({ enum: ReviewStatus, nullable: true })
   toReviewStatus!: ReviewStatus | null;
-  @ApiProperty({ type: Object }) detail!: object;
+  @ApiProperty({ type: Object, additionalProperties: true }) detail!: object;
   @ApiProperty({ type: String, format: "date-time" }) createdAt!: string;
 }
 
 export class PersonalWorkTaskDto {
+  @ApiPropertyOptional({ type: Number, minimum: 0 })
+  availablePageCount?: number;
   @ApiPropertyOptional({ type: String, nullable: true }) revisionCaseId?:
     string | null;
   @ApiProperty({ enum: coordinatedWorkStages })
@@ -354,6 +360,11 @@ export class PublishedStageCreditsDto {
 }
 
 export class WorkDetailDto extends WorkDto {
+  @ApiPropertyOptional({ type: Number })
+  handoffVersionNumber?: number;
+  @ApiPropertyOptional({ type: String })
+  proofreadDraftStamp?: string;
+
   @ApiPropertyOptional({ type: PublishedStageCreditsDto })
   publishedCredits?: PublishedStageCreditsDto;
   @ApiProperty({ type: WorkPageAssignmentDto, isArray: true })
@@ -384,6 +395,16 @@ export class WorkClaimCountDto {
   stage!: (typeof coordinatedWorkStages)[number];
   @ApiProperty({ type: Number, minimum: 0 }) count!: number;
 }
+export class WorkOverviewQueryDto {
+  @ApiProperty({ enum: [WorkView.todo, WorkView.recommended] })
+  @IsIn([WorkView.todo, WorkView.recommended])
+  view!: WorkView.todo | WorkView.recommended;
+}
+export class WorkOverviewDto {
+  @ApiProperty({ type: WorkDto, isArray: true }) items!: WorkDto[];
+  @ApiProperty({ type: Number }) total!: number;
+}
+
 export class WorkPageDto {
   @ApiProperty({
     type: WorkClaimCountDto,
@@ -426,12 +447,12 @@ export class JoinWorkStageDto extends WorkMutationDto {
     type: String,
     format: "uuid",
     isArray: true,
-    maxItems: 100,
+    maxItems: MAX_WORK_PAGES,
   })
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(MAX_WORK_PAGES)
   @ArrayUnique()
   @IsUUID(undefined, { each: true })
   imageIds?: string[];
@@ -525,42 +546,6 @@ export class UpdateStageCreditDto extends WorkMutationDto {
   creditName?: string | null;
 }
 
-export class LeaveWorkStageDto extends WorkMutationDto {
-  @ApiPropertyOptional({
-    type: String,
-    format: "uuid",
-    isArray: true,
-    maxItems: 100,
-  })
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(100)
-  @ArrayUnique()
-  @IsUUID(undefined, { each: true })
-  impactSupplementIds?: string[];
-
-  @ApiPropertyOptional({ type: Boolean })
-  @IsOptional()
-  @IsBoolean()
-  confirmClearDraft?: boolean;
-  @ApiPropertyOptional({
-    type: String,
-    format: "uuid",
-    isArray: true,
-    maxItems: 100,
-  })
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(100)
-  @ArrayUnique()
-  @IsUUID(undefined, { each: true })
-  impactImageIds?: string[];
-
-  @ApiProperty({ enum: coordinatedWorkStages })
-  @IsIn(coordinatedWorkStages)
-  stage!: (typeof coordinatedWorkStages)[number];
-}
-
 export class WorkSubmissionPageHeadDto {
   @ApiProperty({ type: String, format: "uuid" }) @IsUUID() imageId!: string;
   @ApiProperty({ type: Number, minimum: 0 })
@@ -573,18 +558,72 @@ export class WorkSubmissionPageHeadDto {
   draftRevision!: number;
 }
 
-export class SubmitWorkStageDto extends WorkMutationDto {
+function OptionalPageHeads() {
+  return applyDecorators(
+    ApiPropertyOptional({
+      type: WorkSubmissionPageHeadDto,
+      isArray: true,
+      maxItems: MAX_WORK_PAGES,
+    }),
+    ValidateIf((_object, value) => value !== undefined),
+    IsArray(),
+    IsObject({ each: true }),
+    ArrayMaxSize(MAX_WORK_PAGES),
+    ArrayUnique((head: WorkSubmissionPageHeadDto) => head?.imageId),
+    ValidateNested({ each: true }),
+    Type(() => WorkSubmissionPageHeadDto),
+  );
+}
+
+class ClearDraftMutationDto extends WorkMutationDto {
   @ApiPropertyOptional({
-    type: WorkSubmissionPageHeadDto,
+    type: String,
+    format: "uuid",
     isArray: true,
-    maxItems: 100,
+    maxItems: MAX_WORK_PAGES,
   })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(100)
-  @ArrayUnique((head: WorkSubmissionPageHeadDto) => head.imageId)
-  @ValidateNested({ each: true })
-  @Type(() => WorkSubmissionPageHeadDto)
+  @ArrayMaxSize(MAX_WORK_PAGES)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  impactSupplementIds?: string[];
+
+  @ApiPropertyOptional({ type: Boolean })
+  @IsOptional()
+  @IsBoolean()
+  confirmClearDraft?: boolean;
+  @ApiPropertyOptional({
+    type: String,
+    format: "uuid",
+    isArray: true,
+    maxItems: MAX_WORK_PAGES,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_WORK_PAGES)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  impactImageIds?: string[];
+
+  @OptionalPageHeads()
+  impactTranslationHeads?: WorkSubmissionPageHeadDto[];
+}
+
+export class LeaveWorkStageDto extends ClearDraftMutationDto {
+  @ApiPropertyOptional({ type: String })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  proofreadDraftStamp?: string;
+
+  @ApiProperty({ enum: coordinatedWorkStages })
+  @IsIn(coordinatedWorkStages)
+  stage!: (typeof coordinatedWorkStages)[number];
+}
+
+export class SubmitWorkStageDto extends WorkMutationDto {
+  @OptionalPageHeads()
   pageHeads?: WorkSubmissionPageHeadDto[];
 
   @ApiProperty({ enum: WorkStage, enumName: "WorkStage" })
@@ -659,29 +698,16 @@ export class UpdateWorkDto extends WorkMutationDto {
   priority?: number;
 }
 
-export class UpdateWorkCollaborationDto extends WorkMutationDto {
+export class UpdateWorkCollaborationDto extends ClearDraftMutationDto {
   @ApiPropertyOptional({
     type: String,
     format: "uuid",
     isArray: true,
-    maxItems: 100,
+    maxItems: MAX_WORK_PAGES,
   })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(100)
-  @ArrayUnique()
-  @IsUUID(undefined, { each: true })
-  impactSupplementIds?: string[];
-
-  @ApiPropertyOptional({
-    type: String,
-    format: "uuid",
-    isArray: true,
-    maxItems: 100,
-  })
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(MAX_WORK_PAGES)
   @ArrayUnique()
   @IsUUID(undefined, { each: true })
   retainedTranslationImageIds?: string[];
@@ -689,31 +715,14 @@ export class UpdateWorkCollaborationDto extends WorkMutationDto {
     type: String,
     format: "uuid",
     isArray: true,
-    maxItems: 100,
+    maxItems: MAX_WORK_PAGES,
   })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(MAX_WORK_PAGES)
   @ArrayUnique()
   @IsUUID(undefined, { each: true })
   retainedTypesetImageIds?: string[];
-  @ApiPropertyOptional({ type: Boolean })
-  @IsOptional()
-  @IsBoolean()
-  confirmClearDraft?: boolean;
-  @ApiPropertyOptional({
-    type: String,
-    format: "uuid",
-    isArray: true,
-    maxItems: 100,
-  })
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(100)
-  @ArrayUnique()
-  @IsUUID(undefined, { each: true })
-  impactImageIds?: string[];
-
   @ApiProperty({
     enum: WorkCollaborationMode,
     enumName: "WorkCollaborationMode",
@@ -722,37 +731,7 @@ export class UpdateWorkCollaborationDto extends WorkMutationDto {
   collaborationMode!: WorkCollaborationMode;
 }
 
-export class UpdateStageAssignmentsDto extends WorkMutationDto {
-  @ApiPropertyOptional({
-    type: String,
-    format: "uuid",
-    isArray: true,
-    maxItems: 100,
-  })
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(100)
-  @ArrayUnique()
-  @IsUUID(undefined, { each: true })
-  impactSupplementIds?: string[];
-
-  @ApiPropertyOptional({ type: Boolean })
-  @IsOptional()
-  @IsBoolean()
-  confirmClearDraft?: boolean;
-  @ApiPropertyOptional({
-    type: String,
-    format: "uuid",
-    isArray: true,
-    maxItems: 100,
-  })
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(100)
-  @ArrayUnique()
-  @IsUUID(undefined, { each: true })
-  impactImageIds?: string[];
-
+export class UpdateStageAssignmentsDto extends ClearDraftMutationDto {
   @ApiProperty({ enum: coordinatedWorkStages })
   @IsIn(coordinatedWorkStages)
   stage!: (typeof coordinatedWorkStages)[number];
@@ -767,27 +746,17 @@ export class UpdateStageAssignmentsDto extends WorkMutationDto {
     format: "uuid",
     isArray: true,
     minItems: 0,
-    maxItems: 100,
+    maxItems: MAX_WORK_PAGES,
   })
   @IsArray()
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(MAX_WORK_PAGES)
   @ArrayUnique()
   @IsUUID(undefined, { each: true })
   imageIds!: string[];
 }
 
 export class CompleteStageContributionDto extends WorkMutationDto {
-  @ApiPropertyOptional({
-    type: WorkSubmissionPageHeadDto,
-    isArray: true,
-    maxItems: 100,
-  })
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(100)
-  @ArrayUnique((head: WorkSubmissionPageHeadDto) => head.imageId)
-  @ValidateNested({ each: true })
-  @Type(() => WorkSubmissionPageHeadDto)
+  @OptionalPageHeads()
   pageHeads?: WorkSubmissionPageHeadDto[];
 
   @ApiProperty({ enum: [WorkStage.translate, WorkStage.proofread] })

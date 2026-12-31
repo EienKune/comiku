@@ -36,6 +36,12 @@ export function typesetTranslationFileName(workNumber: number) {
   return `${workNumber}_翻译.txt`;
 }
 
+function exportDirectory() {
+  return resolve(
+    process.env.COMIKU_EXPORT_DIR || join(tmpdir(), "comiku-exports"),
+  );
+}
+
 export async function createTypesetHandoffArchive(
   images: AsyncIterable<{
     contentType: string;
@@ -45,7 +51,7 @@ export async function createTypesetHandoffArchive(
   translationBody?: Uint8Array,
   rendered = false,
 ) {
-  const base = join(tmpdir(), "comiku-exports");
+  const base = exportDirectory();
   await mkdir(base, { recursive: true });
   const directory = await mkdtemp(join(base, "package-"));
   const path = join(directory, "handoff.zip");
@@ -119,7 +125,7 @@ export function createSourceImageArchive(
 
 // Reclaims only our own abandoned export directories; active generation is bounded far below one day.
 export async function cleanupExpiredExportDirectories(now = Date.now()) {
-  const base = resolve(tmpdir(), "comiku-exports");
+  const base = exportDirectory();
   let entries;
   try {
     entries = await readdir(base);

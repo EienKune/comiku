@@ -1570,6 +1570,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/works/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getWorkOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/works/album": {
         parameters: {
             query?: never;
@@ -4722,6 +4738,7 @@ export interface components {
             count: number;
         };
         PersonalWorkTaskDto: {
+            availablePageCount?: number;
             revisionCaseId?: string | null;
             /** @enum {string} */
             stage: "translate" | "proofread" | "typeset";
@@ -4786,6 +4803,10 @@ export interface components {
             phaseCounts: components["schemas"]["WorkPhaseCountDto"][];
             /** Format: uuid */
             nextCursor: string | null;
+        };
+        WorkOverviewDto: {
+            items: components["schemas"]["WorkDto"][];
+            total: number;
         };
         WorkAlbumImageDto: {
             /** Format: uuid */
@@ -4880,7 +4901,9 @@ export interface components {
             fromReviewStatus: "normal" | "needs_review" | "blocked" | null;
             /** @enum {string|null} */
             toReviewStatus: "normal" | "needs_review" | "blocked" | null;
-            detail: Record<string, never>;
+            detail: {
+                [key: string]: unknown;
+            };
             /** Format: date-time */
             createdAt: string;
         };
@@ -4922,6 +4945,8 @@ export interface components {
             publishedAt: string | null;
             /** Format: date-time */
             updatedAt: string;
+            handoffVersionNumber?: number;
+            proofreadDraftStamp?: string;
             publishedCredits?: components["schemas"]["PublishedStageCreditsDto"];
             pageAssignments: components["schemas"]["WorkPageAssignmentDto"][];
             hasProductionProgress: boolean;
@@ -4990,15 +5015,22 @@ export interface components {
             title?: string;
             priority?: number;
         };
+        WorkSubmissionPageHeadDto: {
+            /** Format: uuid */
+            imageId: string;
+            generation: number;
+            draftRevision: number;
+        };
         UpdateWorkCollaborationDto: {
             expectedRevision: number;
             /** Format: uuid */
             idempotencyKey: string;
             impactSupplementIds?: string[];
-            retainedTranslationImageIds?: string[];
-            retainedTypesetImageIds?: string[];
             confirmClearDraft?: boolean;
             impactImageIds?: string[];
+            impactTranslationHeads?: components["schemas"]["WorkSubmissionPageHeadDto"][];
+            retainedTranslationImageIds?: string[];
+            retainedTypesetImageIds?: string[];
             collaborationMode: components["schemas"]["WorkCollaborationMode"];
         };
         JoinWorkStageDto: {
@@ -5057,6 +5089,8 @@ export interface components {
             impactSupplementIds?: string[];
             confirmClearDraft?: boolean;
             impactImageIds?: string[];
+            impactTranslationHeads?: components["schemas"]["WorkSubmissionPageHeadDto"][];
+            proofreadDraftStamp?: string;
             /** @enum {string} */
             stage: "translate" | "proofread" | "typeset";
         };
@@ -5067,17 +5101,12 @@ export interface components {
             impactSupplementIds?: string[];
             confirmClearDraft?: boolean;
             impactImageIds?: string[];
+            impactTranslationHeads?: components["schemas"]["WorkSubmissionPageHeadDto"][];
             /** @enum {string} */
             stage: "translate" | "proofread" | "typeset";
             /** Format: uuid */
             participantId?: string;
             imageIds: string[];
-        };
-        WorkSubmissionPageHeadDto: {
-            /** Format: uuid */
-            imageId: string;
-            generation: number;
-            draftRevision: number;
         };
         CompleteStageContributionDto: {
             expectedRevision: number;
@@ -5437,6 +5466,7 @@ export interface components {
             expiresInSeconds?: number;
         };
         TypesetVersionImageDto: {
+            size: number;
             /** Format: uuid */
             supplementId: string | null;
             supplementPosition: string | null;
@@ -5683,6 +5713,7 @@ export interface components {
             user: components["schemas"]["TypesetCollaborationUserDto"];
         };
         TypesetDraftDto: {
+            size: number;
             /** Format: uuid */
             id: string;
             /** Format: uuid */
@@ -5914,6 +5945,8 @@ export interface components {
             workId: string;
             workTitle: string;
             action: components["schemas"]["WorkEventAction"];
+            /** @enum {string|null} */
+            stage?: "translate" | "proofread" | "typeset" | "publish" | null;
             actorName: string | null;
             /** Format: date-time */
             createdAt: string;
@@ -16340,6 +16373,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkPageDto"];
+                };
+            };
+            /** @description 请求字段无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+            /** @description 登录失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+            /** @description 权限、来源或改密限制 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+            /** @description 数据冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+            /** @description 请求频率限制 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+            /** @description 服务器错误 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+        };
+    };
+    getWorkOverview: {
+        parameters: {
+            query: {
+                view: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkOverviewDto"];
                 };
             };
             /** @description 请求字段无效 */

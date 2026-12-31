@@ -1,3 +1,5 @@
+import { MAX_WORK_PAGES } from "../workflow/page-limits.js";
+import { mapStorageBatches } from "../files/map-storage-batches.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -208,7 +210,7 @@ export class DirectUploadsService {
         ? 1
         : input.purpose === "author_evidence"
           ? 10
-          : 100;
+          : MAX_WORK_PAGES;
     const max =
       (input.purpose === "author_avatar"
         ? 5
@@ -443,11 +445,11 @@ export class DirectUploadsService {
       status: session.status,
       error: session.error,
       expiresAt: session.expiresAt.toISOString(),
-      files: await Promise.all(
-        (terminalUpload(session.status)
+      files: await mapStorageBatches(
+        terminalUpload(session.status)
           ? []
-          : (session.manifest as unknown as ManifestFile[])
-        ).map(async (file) => {
+          : (session.manifest as unknown as ManifestFile[]),
+        async (file) => {
           const upload =
             grant > 0
               ? await this.files.signedStagingWriteUrl(
@@ -472,7 +474,7 @@ export class DirectUploadsService {
                 }
               : null,
           };
-        }),
+        },
       ),
     };
   }

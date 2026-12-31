@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { File as NodeFile } from "node:buffer";
+import { checkTypesetCapacity } from "./typeset-limits";
 import { zipSync } from "fflate";
 import {
   prepareLocalTypesetImages,
@@ -90,4 +91,56 @@ test("releases prior preview objects when a later input fails, and stops an abor
       signal: controller.signal,
     }),
   ).rejects.toMatchObject({ name: "AbortError" });
+});
+
+test("counts image pages separately from archive metadata and bounds both", async () => {
+  function book(n: number, ext = "png") {
+    return zip({
+      "notes.txt": new Uint8Array([1]),
+      "__MACOSX/._1.png": new Uint8Array([1]),
+      ...Object.fromEntries(
+        Array.from({ length: n }, (_, i) => [
+          String(i) + "." + ext,
+          new Uint8Array([1]),
+        ]),
+      ),
+    });
+  }
+  const images = await prepareLocalTypesetImages([book(1000)]);
+  expect(images).toHaveLength(1000);
+  releaseLocalTypesetImages(images);
+  await expect(prepareLocalTypesetImages([book(1001)])).rejects.toThrow(/数量/);
+  await expect(prepareLocalTypesetImages([book(2100, "txt")])).rejects.toThrow(
+    /条目/,
+  );
+});
+
+test.each([
+  [30, 20],
+  [100, 5],
+])("accepts %i pages of %i MiB before uploading", async (count, mib) => {
+  const files = Array.from({ length: count }, (_, i) => {
+    const file = new File(["x"], `39-${i + 1}.png`);
+    Object.defineProperty(file, "size", { value: mib * 1024 ** 2 });
+    return file;
+  });
+  const rows = await prepareLocalTypesetImages(files);
+  expect(rows).toHaveLength(count);
+  releaseLocalTypesetImages(rows);
+});
+
+test("counts retained pages and supplements but subtracts each replaced image", () => {
+  const existing = [
+    { id: "first", workImageId: "page", size: 20 },
+    { id: "extra", workImageId: null, size: 5 },
+    { id: "other", workImageId: "other-page", size: 1024 ** 3 - 25 },
+  ];
+  checkTypesetCapacity(existing, [
+    { workImageId: "page", size: 20 },
+    { draftId: "extra", size: 5 },
+  ]);
+  expect(() =>
+    checkTypesetCapacity(existing, [{ workImageId: "page", size: 21 }]),
+  ).toThrow(/1 GiB/);
+  expect(() => checkTypesetCapacity(existing, [{ size: 1 }])).toThrow(/1 GiB/);
 });

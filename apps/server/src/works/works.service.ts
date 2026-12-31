@@ -7,7 +7,10 @@ import {
 } from "../typesetting/typeset-page-workflow.js";
 import {
   ensurePageAssignments,
+  changedDraftPages,
   pageSubmissionCurrent,
+  proofreadDraftStamp,
+  restoreRemainingSubmission,
 } from "./page-ownership.js";
 import { toSourceAccountSummary } from "../authors/source-account-summary.js";
 import {
@@ -67,13 +70,19 @@ import type {
   WorkDto,
   WorkMutationDto,
   WorkPageDto,
-  WorkQueryDto,
+  WorkOverviewQueryDto,
+  WorkOverviewDto,
   WorkAlbumQueryDto,
   WorkAlbumPageDto,
   PersonalWorkTaskDto,
   WorkSourceDto,
 } from "./works.dto.js";
-import { WorkClaimOutcome, WorkPhase, WorkView } from "./works.dto.js";
+import {
+  WorkClaimOutcome,
+  WorkPhase,
+  WorkView,
+  WorkQueryDto,
+} from "./works.dto.js";
 import { proofreadSkipAvailability } from "../workflow/proofread-exemption.js";
 import {
   currentStageStatuses,
@@ -180,10 +189,6 @@ const personalDetails = {
     },
   },
 
-  images: {
-    select: { id: true, translationRevision: true },
-    orderBy: { orderIndex: "asc" },
-  },
   stageParticipants: {
     where: { leftAt: null },
     select: {
@@ -192,12 +197,6 @@ const personalDetails = {
       userId: true,
       leftAt: true,
       submittedAt: true,
-      assignments: { select: { workImageId: true } },
-      contributionSubmissions: {
-        orderBy: { createdAt: "desc" },
-        take: 1,
-        include: { pages: true },
-      },
     },
   },
 } as const;
@@ -445,26 +444,32 @@ export class WorksService {
     };
   }
 
+  /** The two dashboard strips share filtering, ordering and task eligibility with the full list. */
+  async overview(
+    actorId: string,
+    { view }: WorkOverviewQueryDto,
+  ): Promise<WorkOverviewDto> {
+    const query = Object.assign(new WorkQueryDto(), { view, limit: 8 });
+    const scopes = await this.listScopes(actorId, query);
+    const [total, { items }] = await Promise.all([
+      this.db.work.count({ where: scopes.scope }),
+      this.readWorkRows(actorId, query, scopes),
+    ]);
+    return { items, total };
+  }
+
   async list(actorId: string, query: WorkQueryDto): Promise<WorkPageDto> {
-    const { limit, actor, todoScope, statisticsScope, publishScope, scope } =
-      await this.listScopes(actorId, query);
-    const [todoTotal, total, phaseCounts, claimCounts, publishTotal] =
+    const scopes = await this.listScopes(actorId, query);
+    const { actor, todoScope, statisticsScope, publishScope, scope } = scopes;
+    const [todoTotal, total, groups, claimCounts, publishTotal, page] =
       await Promise.all([
         this.db.work.count({ where: todoScope }),
         this.db.work.count({ where: scope }),
-        Promise.all(
-          Object.values(WorkPhase).map(async (phase) => ({
-            phase,
-            count: await this.db.work.count({
-              where: {
-                AND: [
-                  statisticsScope,
-                  { workflowStatus: { in: workPhaseStatuses[phase] } },
-                ],
-              },
-            }),
-          })),
-        ),
+        this.db.work.groupBy({
+          by: ["workflowStatus"],
+          where: statisticsScope,
+          _count: { _all: true },
+        }),
         Promise.all(
           personalStageScopes(actor).map(async ({ stage }) => ({
             stage,
@@ -479,7 +484,37 @@ export class WorksService {
           })),
         ),
         this.db.work.count({ where: publishScope }),
+        this.readWorkRows(actorId, query, scopes),
       ]);
+    const phaseCounts = Object.values(WorkPhase).map((phase) => ({
+      phase,
+      count: groups.reduce(
+        (n, row) =>
+          workPhaseStatuses[phase].includes(row.workflowStatus)
+            ? n + row._count._all
+            : n,
+        0,
+      ),
+    }));
+    return {
+      ...page,
+      claimCounts,
+      publishTotal,
+      todoTotal,
+      total,
+      phaseCounts,
+    };
+  }
+
+  private async readWorkRows(
+    actorId: string,
+    query: WorkQueryDto,
+    {
+      scope,
+      actor,
+      limit,
+    }: { scope: Prisma.WorkWhereInput; actor: WorkActor; limit: number },
+  ) {
     const sortStage =
       query.unassignedStage ??
       (query.phase ? workPhaseStages[query.phase] : undefined);
@@ -567,6 +602,8 @@ export class WorksService {
                   stage,
                   readyToStart,
                   contributionCurrent:
+                    // A typesetter with an open task can also owe a supplement.
+                    stage !== "typeset" &&
                     assigned.length > 0 &&
                     assigned.every(
                       (p) =>
@@ -583,19 +620,18 @@ export class WorksService {
                 : stage === "proofread"
                   ? "translate"
                   : null;
+            const availablePageCount =
+              work.collaborationMode === "multi" && stage !== "proofread"
+                ? work._count.images -
+                  work.pageAssignments.filter(
+                    (p) => p.stage === stage && p.participantId,
+                  ).length
+                : work._count.images;
             if (
               !claimableWorkStatuses(stage).includes(work.workflowStatus) ||
               (work.collaborationMode === "multi" &&
               (stage === "translate" || stage === "typeset")
-                ? !work.images.some(
-                    (i) =>
-                      !work.pageAssignments.some(
-                        (p) =>
-                          p.stage === stage &&
-                          p.workImageId === i.id &&
-                          p.participantId,
-                      ),
-                  )
+                ? availablePageCount <= 0
                 : work.stageParticipants.some(
                     (item) => item.stage === stage,
                   )) ||
@@ -606,18 +642,20 @@ export class WorksService {
                 ))
             )
               return [];
-            return [{ stage, readyToStart, contributionCurrent: false }];
+            return [
+              {
+                stage,
+                readyToStart,
+                availablePageCount,
+                contributionCurrent: false,
+              },
+            ];
           });
       }
       return dto;
     });
     return {
       items,
-      claimCounts,
-      publishTotal,
-      todoTotal,
-      total,
-      phaseCounts,
       nextCursor: rows.length > limit ? (items.at(-1)?.id ?? null) : null,
     };
   }
@@ -669,6 +707,18 @@ export class WorksService {
     const capability = actorId
       ? await proofreadSkipAvailability(this.db, actorId, id)
       : { canSkipProofreading: false, skipProofreadingUnavailableReason: null };
+    const handoff =
+      work.workflowStatus === "pending_typeset" ||
+      work.workflowStatus === "typesetting"
+        ? await this.db.translationVersion.findFirst({
+            where: {
+              workId: id,
+              id: work.requiredHandoffVersionId ?? undefined,
+            },
+            orderBy: { versionNumber: "desc" },
+            select: { versionNumber: true },
+          })
+        : null;
     const record =
       work.workflowStatus === WorkflowStatus.published
         ? await this.db.publishRecord.findFirst({
@@ -683,6 +733,10 @@ export class WorksService {
         : null;
     return {
       ...this.detailDto(work),
+      ...(handoff && { handoffVersionNumber: handoff.versionNumber }),
+      ...(work.workflowStatus === "proofreading" && {
+        proofreadDraftStamp: await proofreadDraftStamp(this.db, id),
+      }),
       ...(record && {
         publishedCredits: {
           translate: publishedCreditNames(record.translationCreditsSnapshot),
@@ -1366,6 +1420,11 @@ export class WorksService {
         throw new ConflictException(
           "最后一名校对退出将放弃本轮校对改动，请确认",
         );
+      if (
+        resetsTextDraft &&
+        input.proofreadDraftStamp !== (await proofreadDraftStamp(tx, workId))
+      )
+        throw new ConflictException("校对稿件已变化，请刷新并重新确认退出");
       await tx.proofreadPageLease.deleteMany({
         where: { workId, userId: actorId },
       });
@@ -1530,14 +1589,23 @@ export class WorksService {
         if (!selected.length) throw new ConflictException("没有可认领的空闲页");
         if (work.collaborationMode === "single")
           selected = pages.map((p) => p.workImageId);
+        const owners = new Map(
+          pages.map((p) => [p.workImageId, p.participantId]),
+        );
         const conflicts = selected.filter(
           (id) =>
-            !pages.some(
-              (p) =>
-                p.workImageId === id &&
-                (!p.participantId || p.participantId === participant?.id),
-            ),
+            !owners.has(id) ||
+            (owners.get(id) && owners.get(id) !== participant?.id),
         );
+        if (
+          work.collaborationMode === "multi" &&
+          participant &&
+          !conflicts.length
+        ) {
+          selected = selected.filter((id) => !owners.get(id));
+          if (!selected.length)
+            throw new ConflictException("所选页面已由本人认领");
+        }
         if (conflicts.length)
           throw new ConflictException({
             message: "部分页面已被认领，请重新选择",
@@ -1689,18 +1757,41 @@ export class WorksService {
     participantId: string,
     stage: WorkStage,
     ids: string[],
-    confirmation: { impactSupplementIds?: string[] } = {},
+    confirmation: Pick<
+      LeaveWorkStageDto,
+      "impactSupplementIds" | "impactTranslationHeads"
+    >,
   ) {
     if (!ids.length) return;
-    const remaining = await tx.workPageAssignment.count({
-      where: { workId, stage, participantId, workImageId: { notIn: ids } },
-    });
+
     const pages = await tx.workPageAssignment.findMany({
       where: { workId, stage, participantId, workImageId: { in: ids } },
     });
     if (pages.some(pageSubmissionCurrent))
       throw new ConflictException("请先取消本人提交，再取消认领");
     if (stage === "translate") {
+      const changed = changedDraftPages(
+        pages,
+        confirmation.impactTranslationHeads,
+      );
+      if (changed.length || pages.length !== ids.length) {
+        const conflictImageIds = pages.length !== ids.length ? ids : changed;
+        const conflicts = await tx.workImage.findMany({
+          where: { workId, id: { in: conflictImageIds } },
+          select: { orderIndex: true },
+          orderBy: { orderIndex: "asc" },
+        });
+        const numbers = conflicts.map((p) => p.orderIndex + 1);
+        const target = numbers.length
+          ? `第 ${numbers.slice(0, 8).join("、")} 页${numbers.length > 8 ? `等 ${numbers.length} 页` : ""}的`
+          : "";
+        throw new ConflictException({
+          code: "CLEAR_DRAFT_HEADS_STALE",
+          message: `${target}稿件内容或页面归属已变化，请刷新并重新确认清稿范围`,
+          conflictImageIds,
+          conflictPageNumbers: numbers,
+        });
+      }
       await tx.translationEntry.deleteMany({
         where: { workImageId: { in: ids } },
       });
@@ -1709,6 +1800,9 @@ export class WorksService {
         data: { translationRevision: { increment: 1 } },
       });
     } else {
+      const remaining = await tx.workPageAssignment.count({
+        where: { workId, stage, participantId, workImageId: { notIn: ids } },
+      });
       if (!remaining) {
         const supplements = await tx.workTypesetDraft.findMany({
           where: { workId, participantId, workImageId: null },
@@ -1745,11 +1839,7 @@ export class WorksService {
     await tx.workStageAssignment.deleteMany({
       where: { participantId, workImageId: { in: ids } },
     });
-    if (!remaining)
-      await tx.workStageParticipant.update({
-        where: { id: participantId },
-        data: { leftAt: new Date() },
-      });
+    await restoreRemainingSubmission(tx, workId, participantId, stage);
   }
 
   async updateStageAssignments(
@@ -1996,19 +2086,9 @@ export class WorksService {
     const own = pages.filter((p) => p.participantId === participant.id);
     if (!own.length) throw new ConflictException("至少负责一页才能提交");
     const pending = own.filter((p) => !pageSubmissionCurrent(p));
-    const heads = input.pageHeads ?? [];
     if (
-      heads.length !== pending.length ||
-      new Set(heads.map((h) => h.imageId)).size !== heads.length ||
-      pending.some(
-        (p) =>
-          !heads.some(
-            (h) =>
-              h.imageId === p.workImageId &&
-              h.generation === p.generation &&
-              h.draftRevision === p.draftRevision,
-          ),
-      )
+      changedDraftPages(pending, input.pageHeads).length ||
+      (!pending.length && input.pageHeads?.length)
     ) {
       throw new ConflictException({
         code: "SUBMISSION_PAGE_HEADS_STALE",
@@ -2022,15 +2102,12 @@ export class WorksService {
     }
     if (!pending.length) throw new ConflictException("本人页面均已提交");
     const now = new Date();
-    for (const page of pending)
-      await tx.workPageAssignment.update({
-        where: { id: page.id },
-        data: {
-          submittedAt: now,
-          submittedGeneration: page.generation,
-          submittedRevision: page.draftRevision,
-        },
-      });
+    // The locked work and exact pending heads allow one set-based write for long works.
+    const written = await tx.$executeRaw`UPDATE work_page_assignments
+      SET submitted_at=${now}, submitted_generation=generation, submitted_revision=draft_revision
+      WHERE work_id=${workId}::uuid AND stage='translate' AND participant_id=${participant.id}::uuid
+      AND (submitted_at IS NULL OR submitted_generation IS DISTINCT FROM generation OR submitted_revision IS DISTINCT FROM draft_revision)`;
+    if (written !== pending.length) this.stale();
     const complete =
       pages.length > 0 &&
       pages.every(
@@ -2067,10 +2144,12 @@ export class WorksService {
         createdById: actorId,
         idempotencyKey: input.idempotencyKey,
         pages: {
-          create: pending.map((p) => ({
-            workImageId: p.workImageId,
-            imageRevision: p.draftRevision,
-          })),
+          createMany: {
+            data: pending.map((p) => ({
+              workImageId: p.workImageId,
+              imageRevision: p.draftRevision,
+            })),
+          },
         },
       },
     });
@@ -3100,7 +3179,9 @@ export class WorksService {
           contributionCurrent:
             participant.stage === "proofread"
               ? Boolean(participant.submittedAt && !participant.leftAt)
-              : (work.pageAssignments ?? []).some(
+              : (participant.stage !== "typeset" ||
+                  Boolean(participant.submittedAt)) &&
+                (work.pageAssignments ?? []).some(
                   (p) => p.participantId === participant.id,
                 ) &&
                 (work.pageAssignments ?? [])
