@@ -2,7 +2,9 @@
 
 Python handles gallery-dl's native extractors; TypeScript owns Comiku identity, durable cursors, media transfer and candidate records.
 
-Install `python/requirements.txt` in a separate Python environment. Set `GALLERY_DL_PYTHON` to its absolute Python executable and `GALLERY_DL_X_CONFIG` / `GALLERY_DL_PIXIV_CONFIG` to private gallery-dl JSON configurations outside this repository. The bridge requires gallery-dl 1.32.11 because its native pagination hooks are version-specific. Upgrades require replay and real-session validation.
+Install `python/requirements.txt` in a separate Python environment. Set `GALLERY_DL_PYTHON` to its absolute Python executable and `GALLERY_DL_X_CONFIG` / `GALLERY_DL_PIXIV_CONFIG` to private gallery-dl JSON configurations outside this repository. X and Pixiv share the exact gallery-dl version pinned in `python/requirements.txt`. The bridge checks that pin at runtime because the native pagination hooks are version-specific. Upgrades require offline replay and real-session validation for both platforms.
+
+The X timeline uses `TwitterTweetsExtractor` with `/all` to keep originals and replies together. The dedicated `/with_replies` extractor in 1.32.22 returns only replies. Run `python scripts/check_gallery_dl.py` from the repository root to compare the pin against PyPI. The scheduled workflow maintains a single GitHub issue for new versions and never installs them.
 
 X profile resolution uses the pinned runtime's `TwitterInfoExtractor` metadata (`UserByScreenName` or `UserByRestId`), without scanning a timeline. Bound-account refreshes use the numeric ID so a renamed handle can be recovered. The bridge validates both identity fields and bounds this operation to 45 seconds; callers must use the shared platform network scope and credential gate. Avatar transfer is optional and must not invalidate resolved identity. See `AUTHOR_PROFILE_PROOF_SECRET` in the configuration guide for author-form proof handling across API instances.
 

@@ -93,6 +93,7 @@ export interface SafeNotificationConnection {
 }
 /** Internal only: never serialize this object through a controller or logger. */
 export interface ValidatedNotificationConnection {
+  birthdayAvatars?: boolean;
   key: string;
   name: string;
   adapter: "onebot-http";
